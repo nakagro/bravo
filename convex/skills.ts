@@ -351,6 +351,7 @@ export const seedInitialSkills = internalMutation({
       { name: "Officer", code: "OF" },
       { name: "Probationary Member", code: "PROB" },
       { name: "Pumper Code 1", code: "PC1" },
+      { name: "Pumper Code 3", code: "PC3" },
       { name: "Rescue Operator", code: "RO" },
       { name: "Strike Team Leader", code: "STL" },
       { name: "Tanker Code 1", code: "TC1" },
