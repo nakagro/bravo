@@ -72,9 +72,9 @@ export function ForceUpdateButton() {
           App Updates
         </h3>
         <p className="text-sm text-gray-600 dark:text-gray-400">
-          Updates download in the background and apply automatically when you
-          switch pages in the menu. You can also check for or install an update
-          right now.
+          Updates download quietly in the background and install when you tap
+          Refresh or the next time the app restarts. You can also check for or
+          install an update right now.
         </p>
       </div>
 

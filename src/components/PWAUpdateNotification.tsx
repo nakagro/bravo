@@ -4,8 +4,8 @@ import { usePWAUpdate } from "@/hooks/usePWAUpdate";
 /**
  * Slim, non-blocking strip rendered beneath the sticky app header when a new
  * service worker is waiting. Never auto-reloads: the member can tap Refresh
- * whenever ready, dismiss it for this session, or just switch modules in the
- * menu to upgrade seamlessly.
+ * whenever ready, dismiss it for this session, or let it apply naturally the
+ * next time the PWA restarts.
  */
 export function PWAUpdateNotification() {
   const { needRefresh, bannerDismissed, isApplying, applyUpdate, dismissBanner } =

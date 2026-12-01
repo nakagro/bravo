@@ -12,10 +12,6 @@ import {
   triggerGuardedUpdateReload,
   type StorageLike,
 } from "./pwaRecovery";
-import {
-  _setActiveDirtyDraftCountForTest,
-  hasActiveDirtyDraft,
-} from "@/hooks/useDirtyDraftGuard";
 
 function createMemoryStorage(): StorageLike {
   const store = new Map<string, string>();
@@ -29,7 +25,6 @@ function createMemoryStorage(): StorageLike {
 
 afterEach(() => {
   registerPWAUpdateBridge(null);
-  _setActiveDirtyDraftCountForTest(0);
 });
 
 describe("auto-reload cooldown guard", () => {
@@ -160,15 +155,5 @@ describe("triggerGuardedUpdateReload", () => {
     const triggered = triggerGuardedUpdateReload({ storage, now: 200_000, reload });
     expect(triggered).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("dirty draft tracking", () => {
-  it("reports whether any draft editor is currently dirty", () => {
-    expect(hasActiveDirtyDraft()).toBe(false);
-    _setActiveDirtyDraftCountForTest(1);
-    expect(hasActiveDirtyDraft()).toBe(true);
-    _setActiveDirtyDraftCountForTest(0);
-    expect(hasActiveDirtyDraft()).toBe(false);
   });
 });

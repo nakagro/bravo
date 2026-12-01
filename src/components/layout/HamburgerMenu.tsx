@@ -6,7 +6,6 @@ import { api } from "../../../convex/_generated/api";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Cog, LogOut, RefreshCw, ShieldAlert } from "lucide-react";
 import { usePWAUpdate } from "@/hooks/usePWAUpdate";
-import { hasActiveDirtyDraft } from "@/hooks/useDirtyDraftGuard";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -55,12 +54,6 @@ export const HamburgerMenu = () => {
 
   const handleNavigation = (path: string) => {
     setIsOpen(false);
-    // Seamlessly apply a waiting update on top-level module switches unless an
-    // editor currently has unsaved changes.
-    if (needRefresh && !hasActiveDirtyDraft()) {
-      void applyUpdate(path);
-      return;
-    }
     navigate(path);
     window.scrollTo(0, 0);
   };
