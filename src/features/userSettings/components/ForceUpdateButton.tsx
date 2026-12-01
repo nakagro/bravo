@@ -1,20 +1,36 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { RefreshCw, CircleCheck, AlertCircle } from "lucide-react";
+import { RefreshCw, CircleCheck, AlertCircle, RotateCcw } from "lucide-react";
 import { errorMessage as describeError } from "@/lib/errors";
+import { usePWAUpdate } from "@/hooks/usePWAUpdate";
 
-type UpdateStatus = "idle" | "updating" | "success" | "error";
+type ResetStatus = "idle" | "resetting" | "success" | "error";
+type CheckOutcome = "idle" | "up-to-date" | "available";
 
 export function ForceUpdateButton() {
-  const [status, setStatus] = useState<UpdateStatus>("idle");
+  const { needRefresh, isChecking, isApplying, checkForUpdate, applyUpdate } =
+    usePWAUpdate();
+  const [checkOutcome, setCheckOutcome] = useState<CheckOutcome>("idle");
+  const [resetStatus, setResetStatus] = useState<ResetStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string>("");
 
-  const handleForceUpdate = async () => {
-    setStatus("updating");
+  const handleCheckOrInstall = async () => {
+    setErrorMessage("");
+    if (needRefresh) {
+      await applyUpdate();
+      return;
+    }
+
+    setCheckOutcome("idle");
+    const found = await checkForUpdate({ force: true, waitForInstall: true });
+    setCheckOutcome(found ? "available" : "up-to-date");
+  };
+
+  const handleHardReset = async () => {
+    setResetStatus("resetting");
     setErrorMessage("");
 
     try {
-      // Step 1: Unregister all service workers
       if ("serviceWorker" in navigator) {
         const registrations = await navigator.serviceWorker.getRegistrations();
         for (const registration of registrations) {
@@ -23,85 +39,127 @@ export function ForceUpdateButton() {
         console.log("All service workers unregistered");
       }
 
-      // Step 2: Clear all caches
       if ("caches" in window) {
         const cacheNames = await caches.keys();
         await Promise.all(
-          cacheNames.map((cacheName) => caches.delete(cacheName))
+          cacheNames.map((cacheName) => caches.delete(cacheName)),
         );
         console.log("All caches cleared:", cacheNames);
       }
 
-      // Step 3: Clear localStorage PWA-related items (optional, preserves user data)
-      // We don't clear all localStorage to preserve user preferences
+      setResetStatus("success");
 
-      setStatus("success");
-
-      // Step 4: Reload the page after a brief delay to show success state
       setTimeout(() => {
         window.location.reload();
-      }, 1000);
+      }, 600);
     } catch (error) {
-      console.error("Force update failed:", error);
-      setStatus("error");
-      setErrorMessage(
-        describeError(error, "Unknown error occurred")
-      );
+      console.error("Cache reset failed:", error);
+      setResetStatus("error");
+      setErrorMessage(describeError(error, "Unknown error occurred"));
     }
   };
 
-  return (
-    <div>
-      <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
-        Update
-      </h3>
-      <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-        If the app isn't behaving correctly or you want to ensure you have the
-        latest version, use this button to force a complete refresh, this will clear cached data and reload the app.
-      </p>
+  const busy =
+    isChecking ||
+    isApplying ||
+    resetStatus === "resetting" ||
+    resetStatus === "success";
 
-      <div className="flex items-center gap-3">
+  return (
+    <div className="space-y-4">
+      <div>
+        <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
+          App Updates
+        </h3>
+        <p className="text-sm text-gray-600 dark:text-gray-400">
+          Updates download in the background and apply automatically when you
+          switch pages in the menu. You can also check for or install an update
+          right now.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
         <Button
-          onClick={handleForceUpdate}
-          disabled={status === "updating" || status === "success"}
-          variant={status === "error" ? "destructive" : "outline"}
+          onClick={() => void handleCheckOrInstall()}
+          disabled={busy}
+          variant={needRefresh ? "default" : "outline"}
           className="flex items-center gap-2"
         >
-          {status === "updating" ? (
-            <>
-              <RefreshCw className="h-4 w-4 animate-spin" />
-              Updating...
-            </>
-          ) : status === "success" ? (
-            <>
-              <CircleCheck className="h-4 w-4" />
-              Reloading...
-            </>
-          ) : status === "error" ? (
-            <>
-              <AlertCircle className="h-4 w-4" />
-              Retry Update
-            </>
-          ) : (
-            <>
-              <RefreshCw className="h-4 w-4" />
-              Force Update
-            </>
-          )}
+          <RefreshCw
+            className={`h-4 w-4 ${isChecking || isApplying ? "animate-spin" : ""}`}
+          />
+          {isApplying
+            ? "Updating..."
+            : needRefresh
+              ? "Install Update"
+              : isChecking
+                ? "Checking..."
+                : "Check for Updates"}
         </Button>
 
-        {status === "success" && (
-          <span className="text-sm text-green-600 dark:text-green-400">
-            Update successful! Reloading...
+        {needRefresh && !isApplying && (
+          <span className="text-sm text-sky-700 dark:text-sky-300">
+            A new version is ready to install.
+          </span>
+        )}
+
+        {!needRefresh && checkOutcome === "up-to-date" && !isChecking && (
+          <span className="inline-flex items-center gap-1.5 text-sm text-green-600 dark:text-green-400">
+            <CircleCheck className="h-4 w-4" />
+            You are on the latest version.
           </span>
         )}
       </div>
 
-      {status === "error" && errorMessage && (
-        <p className="mt-2 text-sm text-red-600 dark:text-red-400">
-          {errorMessage}
+      <div className="pt-3 border-t border-gray-200 dark:border-gray-700">
+        <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+          Troubleshooting: if the app still behaves unexpectedly after updating,
+          clear cached files and reload from scratch.
         </p>
-      )}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            onClick={() => void handleHardReset()}
+            disabled={busy}
+            variant={resetStatus === "error" ? "destructive" : "ghost"}
+            size="sm"
+            className="flex items-center gap-2 text-gray-600 dark:text-gray-300"
+          >
+            {resetStatus === "resetting" ? (
+              <>
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                Clearing cache...
+              </>
+            ) : resetStatus === "success" ? (
+              <>
+                <CircleCheck className="h-3.5 w-3.5" />
+                Reloading...
+              </>
+            ) : resetStatus === "error" ? (
+              <>
+                <AlertCircle className="h-3.5 w-3.5" />
+                Retry Cache Reset
+              </>
+            ) : (
+              <>
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset Cache &amp; Reload
+              </>
+            )}
+          </Button>
+
+          {resetStatus === "success" && (
+            <span className="text-xs text-green-600 dark:text-green-400">
+              Cache cleared. Reloading...
+            </span>
+          )}
+        </div>
+
+        {resetStatus === "error" && errorMessage && (
+          <p className="mt-2 text-sm text-red-600 dark:text-red-400">
+            {errorMessage}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

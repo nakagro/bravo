@@ -221,7 +221,7 @@ export default defineConfig(({ mode }) => {
       env.VITE_BRIGADE_CODE,
     ),
     VitePWA({
-      registerType: "autoUpdate", // automatically update when new SW available
+      registerType: "prompt", // wait in background; app controls when to apply
       injectRegister: "auto", // automatically inject SW registration script
       strategies: "generateSW",
       // index.html links its own manifest (public/manifest.json, or
@@ -232,8 +232,8 @@ export default defineConfig(({ mode }) => {
       manifest: false,
       workbox: {
         importScripts: ["./sw-push.js"], // include push handler
-        skipWaiting: true, // immediately activate new SW
-        clientsClaim: true, // take control of all clients immediately
+        // Keep the active SW and its precached lazy chunks intact while the
+        // new SW waits so running sessions never break mid-flight.
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5 MB limit (default is 2 MB)
         // Labs' hidden refresh iframe is a navigation request too. It must get
         // its own tiny page, never the SPA shell as a fallback.
@@ -242,7 +242,7 @@ export default defineConfig(({ mode }) => {
       devOptions: {
         enabled: true, // enable PWA in dev for easier testing
         // In dev, generateSW globs over dev-dist which only contains the SW
-        // itself, so workbox warns that the glob matches nothing — harmless
+        // itself, so workbox warns that the glob matches nothing - harmless
         suppressWarnings: true,
       },
     }),

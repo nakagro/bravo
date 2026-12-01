@@ -16,8 +16,8 @@ import { ServiceLayout } from "./components/layout/ServiceLayout";
 import { AuthLayout } from "./components/layout/AuthLayout";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { ThemeProvider } from "./lib/context/ThemeContext";
+import { PWAUpdateProvider } from "./lib/context/PWAUpdateContext";
 import { PushNotifier } from "./components/PushNotifier";
-import { PWAUpdateNotification } from "./components/PWAUpdateNotification";
 import { InstallPrompt } from "./components/InstallPrompt";
 import { LaunchTelemetry } from "./components/LaunchTelemetry";
 import { usePostHogIdentify } from "./hooks/usePostHogIdentify";
@@ -110,14 +110,16 @@ function RouteSuspense({ children }: { children: ReactNode }) {
 export default function App() {
   return (
     <ErrorBoundary>
-      <ThemeProvider>
-        <ConvexDebugObserver />
-        <BrowserRouter>
-          <ServiceAccountProvider>
-            <ServiceAccountGate />
-          </ServiceAccountProvider>
-        </BrowserRouter>
-      </ThemeProvider>
+      <PWAUpdateProvider>
+        <ThemeProvider>
+          <ConvexDebugObserver />
+          <BrowserRouter>
+            <ServiceAccountProvider>
+              <ServiceAccountGate />
+            </ServiceAccountProvider>
+          </BrowserRouter>
+        </ThemeProvider>
+      </PWAUpdateProvider>
     </ErrorBoundary>
   );
 }
@@ -208,7 +210,6 @@ function AuthenticatedApp() {
   return (
     <MainLayout>
       <PushNotifier />
-      <PWAUpdateNotification />
       <InstallPrompt signedIn />
       <LaunchTelemetry />
       <RouteSuspense>

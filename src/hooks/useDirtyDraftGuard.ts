@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+// Tracks how many editors currently hold unsaved changes so silent navigation
+// updates can defer rather than discard in-progress edits.
+let activeDirtyDraftCount = 0;
+
+export function hasActiveDirtyDraft(): boolean {
+  return activeDirtyDraftCount > 0;
+}
+
+/** @internal Exposed for unit tests only. */
+export function _setActiveDirtyDraftCountForTest(count: number): void {
+  activeDirtyDraftCount = Math.max(0, count);
+}
+
 interface DirtyDraftGuard {
   /** True while the discard prompt is on screen. */
   promptOpen: boolean;
@@ -43,6 +56,8 @@ export function useDirtyDraftGuard(isDirty: boolean, onDiscard: () => void): Dir
   useEffect(() => {
     if (!active) return;
 
+    activeDirtyDraftCount += 1;
+
     // A sentinel entry so the first Back lands here instead of leaving the
     // editor. Undoing it on cleanup keeps the history stack the size it was.
     const href = window.location.href;
@@ -55,6 +70,7 @@ export function useDirtyDraftGuard(isDirty: boolean, onDiscard: () => void): Dir
 
     window.addEventListener("popstate", onPopState);
     return () => {
+      activeDirtyDraftCount = Math.max(0, activeDirtyDraftCount - 1);
       window.removeEventListener("popstate", onPopState);
       if (window.history.state?.draftGuard) window.history.back();
     };

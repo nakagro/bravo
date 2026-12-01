@@ -1,10 +1,13 @@
-import { ReactNode, useLayoutEffect, useRef } from "react";
+import { ReactNode, type MouseEvent, useLayoutEffect, useRef } from "react";
 import { HamburgerMenu } from "./HamburgerMenu";
 import { Toaster } from "../ui/sonner";
 import { Link } from "react-router-dom";
 import { getEnvironmentBadge } from "@/utils/environment";
 import { BRIGADE_FULL_NAME, BRIGADE_SHORT_NAME } from "@/lib/brigadeConfig";
 import { ActionBell } from "../../features/actionCentre/components/ActionBell";
+import { PWAUpdateNotification } from "../PWAUpdateNotification";
+import { usePWAUpdate } from "@/hooks/usePWAUpdate";
+import { hasActiveDirtyDraft } from "@/hooks/useDirtyDraftGuard";
 
 interface MainLayoutProps {
   children: ReactNode;
@@ -13,6 +16,23 @@ interface MainLayoutProps {
 export function MainLayout({ children }: MainLayoutProps) {
   const envBadge = getEnvironmentBadge();
   const headerRef = useRef<HTMLDivElement>(null);
+  const { needRefresh, applyUpdate } = usePWAUpdate();
+
+  const handleHomeClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    if (needRefresh && !hasActiveDirtyDraft()) {
+      event.preventDefault();
+      void applyUpdate("/");
+    }
+  };
 
   // Publish the app header's height so page-level sticky chrome can park
   // directly beneath it instead of colliding with it. Measured rather than
@@ -37,6 +57,7 @@ export function MainLayout({ children }: MainLayoutProps) {
         <header className="bg-white dark:bg-gray-800 px-4 py-2 flex justify-between items-center gap-2 border-b border-gray-200 dark:border-gray-700">
           <Link
             to="/"
+            onClick={handleHomeClick}
             className="group min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded"
             aria-label="Go to dashboard"
           >
@@ -63,6 +84,7 @@ export function MainLayout({ children }: MainLayoutProps) {
             <HamburgerMenu />
           </div>
         </header>
+        <PWAUpdateNotification />
       </div>
       <main className="flex-1 p-4">
         <div className="max-w-7xl mx-auto">
