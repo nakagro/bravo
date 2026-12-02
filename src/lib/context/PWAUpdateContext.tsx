@@ -22,6 +22,8 @@ export const UPDATE_CHECK_INTERVAL_MS = 15 * 60_000;
 export const MIN_AUTO_CHECK_GAP_MS = 60_000;
 // Safety fallback in case controllerchange never fires after SKIP_WAITING.
 const APPLY_NAVIGATION_FALLBACK_MS = 2_500;
+// Cap registration.update() so ErrorBoundary never stalls on flaky mobile signal.
+const UPDATE_FETCH_TIMEOUT_MS = 3_000;
 // Max wait when a fresh SW was found and is actively downloading/installing.
 const INSTALL_WAIT_TIMEOUT_MS = 6_000;
 
@@ -59,6 +61,24 @@ const defaultValue: PWAUpdateContextValue = {
 };
 
 const PWAUpdateContext = createContext<PWAUpdateContextValue>(defaultValue);
+
+function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (completed: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(completed);
+    };
+
+    const timer = window.setTimeout(() => finish(false), timeoutMs);
+    promise.then(
+      () => finish(true),
+      () => finish(false),
+    );
+  });
+}
 
 function waitForWorkerInstalled(
   worker: ServiceWorker,
@@ -187,7 +207,13 @@ export function PWAUpdateProvider({ children }: { children: ReactNode }) {
       lastAutoCheckAtRef.current = now;
       setIsChecking(true);
       try {
-        await registration.update();
+        const completed = await runWithTimeout(
+          registration.update(),
+          UPDATE_FETCH_TIMEOUT_MS,
+        );
+        if (!completed) {
+          return Boolean(registration.waiting || needRefreshRef.current);
+        }
         setLastCheckedAt(Date.now());
 
         if (registration.waiting) {

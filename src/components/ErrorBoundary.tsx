@@ -44,7 +44,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
-    return { error };
+    // Enter the calm "Checking for updates..." state on the very first error
+    // frame so self-healing crashes never flash the red error screen.
+    const canRecover =
+      canAutoReload() && (getPWAUpdateBridge() !== null || isChunkLoadError(error));
+    return { error, checkingUpdate: canRecover };
   }
 
   private reportToPostHog(error: Error, componentStack: string | null) {
@@ -62,17 +66,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("Uncaught render error:", error, errorInfo);
     const componentStack = errorInfo.componentStack ?? null;
-    this.setState({ componentStack });
 
     const bridge = getPWAUpdateBridge();
     const canRecover = canAutoReload() && (bridge !== null || isChunkLoadError(error));
 
     if (!canRecover) {
+      this.setState({ componentStack, checkingUpdate: false });
       this.reportToPostHog(error, componentStack);
       return;
     }
 
-    this.setState({ checkingUpdate: true });
+    this.setState({ componentStack, checkingUpdate: true });
     void this.attemptUpdateRecovery(error, componentStack);
   }
 
