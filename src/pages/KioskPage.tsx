@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import KioskApplianceLocations from '@/features/kiosk/KioskApplianceLocations';
 import KioskDashboard from '@/features/kiosk/dashboard/KioskDashboard';
 import type { KioskOverlay } from '@/features/kiosk/dashboard/layout';
+import { usePWAUpdate } from '@/hooks/usePWAUpdate';
 
 const KIOSK_INACTIVITY_TIMEOUT_MS = 120_000;
 
@@ -23,22 +24,43 @@ function KioskLoadingState({ title }: { title: string }) {
 
 export default function KioskPage() {
     const navigate = useNavigate();
+    const { needRefresh, applyUpdate } = usePWAUpdate();
     // The dashboard is home; Appliance Locations and the Contact List are
     // full-screen overlays launched from it.
     const [overlay, setOverlay] = useState<KioskOverlay | null>(null);
     // Bumped on inactivity so the dashboard dismisses any open modal/confirm.
     const [resetSignal, setResetSignal] = useState(0);
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastActivityAtRef = useRef<number>(Date.now());
+    const needRefreshRef = useRef(needRefresh);
+    needRefreshRef.current = needRefresh;
 
     const resetInactivityTimer = useCallback(() => {
+        lastActivityAtRef.current = Date.now();
         if (inactivityTimerRef.current) {
             clearTimeout(inactivityTimerRef.current);
         }
         inactivityTimerRef.current = setTimeout(() => {
+            // If a new build is waiting and the kiosk is idle, apply it cleanly
+            // instead of leaving wall-mounted tablets stuck on an older version.
+            if (needRefreshRef.current) {
+                void applyUpdate();
+                return;
+            }
             setOverlay(null);
             setResetSignal((n) => n + 1);
         }, KIOSK_INACTIVITY_TIMEOUT_MS);
-    }, []);
+    }, [applyUpdate]);
+
+    // If an update arrives while the kiosk has already been idle past the
+    // inactivity timeout (for example overnight), apply it immediately.
+    useEffect(() => {
+        if (!needRefresh) return;
+        const idleForMs = Date.now() - lastActivityAtRef.current;
+        if (idleForMs >= KIOSK_INACTIVITY_TIMEOUT_MS) {
+            void applyUpdate();
+        }
+    }, [needRefresh, applyUpdate]);
 
     useEffect(() => {
         const activityEvents: Array<keyof WindowEventMap> = [

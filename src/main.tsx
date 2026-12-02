@@ -6,6 +6,15 @@ import { PostHogProvider } from "posthog-js/react";
 import "./index.css";
 import App from "./App";
 import { syncConvexDebugFlagFromUrl } from "./lib/debug/convexDebug";
+import { triggerGuardedUpdateReload } from "./lib/pwaRecovery";
+
+// Recover cleanly if a lazy-loaded route chunk disappears after a deploy
+// (for example after browser cache eviction or multi-tab SW activation).
+// Guarded by a sessionStorage cooldown so a real failure never loops.
+window.addEventListener("vite:preloadError", (event) => {
+  event.preventDefault();
+  triggerGuardedUpdateReload();
+});
 
 // --- Startup timing instrumentation ---
 const __BRAVO_START = performance.now();

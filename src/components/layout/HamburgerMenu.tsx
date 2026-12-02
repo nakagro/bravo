@@ -4,7 +4,8 @@ import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth, useQuery, useConvexConnectionState } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Cog, LogOut, ShieldAlert } from "lucide-react";
+import { Cog, LogOut, RefreshCw, ShieldAlert } from "lucide-react";
+import { usePWAUpdate } from "@/hooks/usePWAUpdate";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -30,6 +31,7 @@ export const HamburgerMenu = () => {
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = React.useState(false);
   const connectionState = useConvexConnectionState();
+  const { needRefresh, isApplying, applyUpdate } = usePWAUpdate();
 
   // Use single optimized query instead of 12 separate queries
   const moduleAccess = useQuery(api.modules.getAllModuleAccess);
@@ -199,6 +201,21 @@ export const HamburgerMenu = () => {
               <span>Sign out</span>
             </button>
           </div>
+
+          {needRefresh && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                void applyUpdate();
+              }}
+              disabled={isApplying}
+              className="flex w-full items-center justify-center gap-1.5 rounded-md bg-sky-50 dark:bg-sky-950/70 border border-sky-200 dark:border-sky-800/70 px-2 py-1.5 text-xs font-medium text-sky-900 dark:text-sky-100 hover:bg-sky-100 dark:hover:bg-sky-900/70 transition-colors disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isApplying ? "animate-spin" : ""}`} />
+              <span>{isApplying ? "Updating BRAVO..." : "Update ready - tap to refresh"}</span>
+            </button>
+          )}
 
           <button
             onClick={() => handleNavigation("/about")}

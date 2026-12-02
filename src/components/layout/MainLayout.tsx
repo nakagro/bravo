@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { getEnvironmentBadge } from "@/utils/environment";
 import { BRIGADE_FULL_NAME, BRIGADE_SHORT_NAME } from "@/lib/brigadeConfig";
 import { ActionBell } from "../../features/actionCentre/components/ActionBell";
+import { PWAUpdateNotification } from "../PWAUpdateNotification";
 
 interface MainLayoutProps {
   children: ReactNode;
@@ -63,6 +64,7 @@ export function MainLayout({ children }: MainLayoutProps) {
             <HamburgerMenu />
           </div>
         </header>
+        <PWAUpdateNotification />
       </div>
       <main className="flex-1 p-4">
         <div className="max-w-7xl mx-auto">
