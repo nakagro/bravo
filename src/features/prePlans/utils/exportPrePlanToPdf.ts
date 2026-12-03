@@ -22,11 +22,29 @@ const RED_TEXT: [number, number, number] = [204, 0, 0];
 const BLACK: [number, number, number] = [0, 0, 0];
 const WHITE: [number, number, number] = [255, 255, 255];
 
-interface LoadedImage {
+export interface LoadedImage {
   dataUrl: string;
   width: number;
   height: number;
 }
+
+export interface BuildPrePlanPdfOptions {
+  includeMapPage?: boolean;
+  includeSupplementaryPages?: boolean;
+  imageLoader?: (url: string | null | undefined) => Promise<LoadedImage | null>;
+}
+
+export const PDF_PAGE1_LAYOUT = {
+  pageW: PAGE_W,
+  pageH: PAGE_H,
+  margin: MARGIN,
+  contentW: CONTENT_W,
+  headerY: MARGIN,
+  headerH: 26,
+  subHeaderY: MARGIN + 26 + 2,
+  subHeaderH: 10,
+  bodyStartY: MARGIN + 26 + 2 + 10 + 3,
+} as const;
 
 async function loadImageForPdf(url: string | null | undefined): Promise<LoadedImage | null> {
   if (!url) return null;
@@ -80,33 +98,43 @@ function drawImageContain(
 }
 
 function drawCfaLogoVector(doc: jsPDF, x: number, y: number, w: number, h: number) {
-  const pad = 1.2;
-  const bx = x + pad;
-  const by = y + pad;
-  const bw = w - pad * 2;
-  const bh = h - pad * 2;
+  const pad = 1.0;
+  const size = Math.max(4, Math.min(w, h) - pad * 2);
+  const bx = x + (w - size) / 2;
+  const by = y + (h - size) / 2;
 
   doc.setFillColor(...WHITE);
   doc.setDrawColor(...BLACK);
-  doc.setLineWidth(0.5);
-  doc.rect(bx, by, bw, bh, "FD");
-  doc.setLineWidth(0.25);
-  doc.rect(bx + 1, by + 1, bw - 2, bh - 2, "S");
+  doc.setLineWidth(size * 0.038);
+  doc.rect(bx, by, size, size, "FD");
 
-  const cellW = (bw - 4) / 3;
-  const cellH = (bh - 4) * 0.24;
-  const startX = bx + 2;
-  const startY = by + 2;
-
+  // Authentic 5x3 CFA checkerboard
+  const cell = size * 0.14;
+  const startX = bx + size * 0.15;
+  const startY = by + size * 0.114;
   doc.setFillColor(...BLACK);
-  doc.rect(startX, startY, cellW, cellH, "F");
-  doc.rect(startX + cellW * 2, startY, cellW, cellH, "F");
-  doc.rect(startX + cellW, startY + cellH, cellW, cellH, "F");
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 5; col++) {
+      if ((row + col) % 2 === 0) {
+        doc.rect(startX + col * cell, startY + row * cell, cell, cell, "F");
+      }
+    }
+  }
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(Math.min(18, bw * 0.72));
+  doc.setFont("helvetica", "bolditalic");
+  let fontSize = size * 1.02;
+  doc.setFontSize(fontSize);
+  const textW = doc.getTextWidth("CFA");
+  if (textW > size * 0.76 && textW > 0) {
+    fontSize = fontSize * ((size * 0.74) / textW);
+    doc.setFontSize(fontSize);
+  }
   doc.setTextColor(...BLACK);
-  doc.text("CFA", bx + bw / 2, by + bh * 0.84, { align: "center" });
+  doc.text("CFA", bx + size / 2, by + size * 0.875, { align: "center" });
+
+  // Reset stroke & font so the thick logo frame never leaks into adjacent borders
+  doc.setLineWidth(0.45);
+  doc.setFont("helvetica", "normal");
 }
 
 function drawRepeatingBanner(doc: jsPDF, plan: PrePlanDetail): number {
@@ -158,25 +186,95 @@ function drawRepeatingBanner(doc: jsPDF, plan: PrePlanDetail): number {
   return MARGIN + bannerH + 3;
 }
 
-function drawWrappedField(
-  doc: jsPDF,
-  text: string,
-  x: number,
-  y: number,
-  maxW: number,
-  lineHeight = 3.5,
-): number {
-  const lines = doc.splitTextToSize(text || "", maxW);
-  doc.text(lines, x, y);
-  return lines.length * lineHeight;
+function wrapMultiline(doc: jsPDF, text: string, maxW: number): string[] {
+  const paragraphs = (text || "").split(/\r?\n/);
+  while (paragraphs.length > 0 && paragraphs[paragraphs.length - 1].trim() === "") {
+    paragraphs.pop();
+  }
+  if (paragraphs.length === 0) return [""];
+  const lines: string[] = [];
+  for (const para of paragraphs) {
+    const trimmed = para.trimEnd();
+    if (!trimmed) {
+      lines.push("");
+      continue;
+    }
+    const wrapped = doc.splitTextToSize(trimmed, maxW) as string[];
+    if (wrapped.length === 0) {
+      lines.push("");
+    } else {
+      lines.push(...wrapped);
+    }
+  }
+  return lines.length > 0 ? lines : [""];
 }
 
-export async function exportPrePlanToPdf(
+function drawLinesAtStep(
+  doc: jsPDF,
+  lines: string[],
+  x: number,
+  y: number,
+  lineStep: number,
+  align?: "center" | "left" | "right",
+) {
+  lines.forEach((line, idx) => {
+    if (!line) return;
+    const ly = y + idx * lineStep;
+    if (align) {
+      doc.text(line, x, ly, { align });
+    } else {
+      doc.text(line, x, ly);
+    }
+  });
+}
+
+function drawPhotoSlots(
+  doc: jsPDF,
+  photos: Array<{ caption?: string }>,
+  imgs: Array<LoadedImage | null>,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
+  const visibleSlots = photos
+    .slice(0, 2)
+    .map((photo, idx) => ({ photo, img: imgs[idx] ?? null }))
+    .filter((slot): slot is { photo: { caption?: string }; img: LoadedImage } => slot.img !== null);
+
+  if (visibleSlots.length === 0) return;
+
+  const gap = 4;
+  const slotW = visibleSlots.length === 2 ? (width - gap) / 2 : width;
+  visibleSlots.forEach((slot, idx) => {
+    const sx = x + idx * (slotW + gap);
+    const caption = slot.photo.caption?.trim() || "";
+    const capH = caption ? 4.5 : 0;
+    const imgH = Math.max(8, height - capH);
+    drawImageContain(doc, slot.img, sx, y, slotW, imgH);
+    if (caption) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.setTextColor(...BLACK);
+      const clippedCap = (doc.splitTextToSize(caption, slotW - 2) as string[])[0] ?? "";
+      if (clippedCap) {
+        doc.text(clippedCap, sx + slotW / 2, y + height - 1.2, { align: "center" });
+      }
+    }
+  });
+}
+
+function getLastTableFinalY(doc: jsPDF, fallbackY: number): number {
+  return (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? fallbackY;
+}
+
+export async function buildPrePlanPdfDocument(
   plan: PrePlanDetail,
-  options: { includeMapPage?: boolean; includeSupplementaryPages?: boolean } = {},
-): Promise<void> {
+  options: BuildPrePlanPdfOptions = {},
+): Promise<jsPDF> {
   const includeMapPage = options.includeMapPage ?? true;
   const includeSupplementaryPages = options.includeSupplementaryPages ?? true;
+  const loadImg = options.imageLoader ?? loadImageForPdf;
 
   const doc = new jsPDF({
     orientation: "landscape",
@@ -186,16 +284,16 @@ export async function exportPrePlanToPdf(
 
   // Preload all images in parallel
   const [fipImgs, streetImgs, mapSnap] = await Promise.all([
-    Promise.all(plan.firePanelPhotos.slice(0, 2).map((p) => loadImageForPdf(p.url))),
-    Promise.all(plan.streetViewPhotos.slice(0, 2).map((p) => loadImageForPdf(p.url))),
+    Promise.all(plan.firePanelPhotos.slice(0, 2).map((p) => loadImg(p.url))),
+    Promise.all(plan.streetViewPhotos.slice(0, 2).map((p) => loadImg(p.url))),
     includeMapPage && plan.map?.enabled && plan.map?.includeInPrint
-      ? loadImageForPdf(plan.map.snapshotUrl)
+      ? loadImg(plan.map.snapshotUrl)
       : Promise.resolve(null),
   ]);
 
   // ===== PAGE 1: TACTICAL SUMMARY SHEET =====
-  const hY = MARGIN;
-  const hH = 26;
+  const hY = PDF_PAGE1_LAYOUT.headerY;
+  const hH = PDF_PAGE1_LAYOUT.headerH;
   const w1 = CONTENT_W * 0.075;
   const w2 = CONTENT_W * 0.445;
   const w3 = CONTENT_W * 0.11;
@@ -242,13 +340,18 @@ export async function exportPrePlanToPdf(
       ? plan.keyItemsSummary
       : plan.linkedKey?.itemTypes ?? [];
   const keyLines = [pegDisplay, keyItems[0] ?? "", keyItems[1] ?? "", keyItems[2] ?? ""];
+  doc.setFont("helvetica", "bold");
   doc.setFontSize(6.5);
   doc.setTextColor(...BLACK);
   for (let i = 0; i < 4; i++) {
     const ry = keyBoxY + i * (keyBoxH / 4);
     if (i > 0) doc.line(c3X, ry, c3X + keyLeftW, ry);
-    if (keyLines[i]) {
-      doc.text(keyLines[i].slice(0, 14), c3X + 1, ry + 2.4);
+    const rawKeyLine = keyLines[i]?.trim().toUpperCase();
+    if (rawKeyLine) {
+      const clippedKeyLine = (doc.splitTextToSize(rawKeyLine, keyLeftW - 2) as string[])[0] ?? "";
+      if (clippedKeyLine) {
+        doc.text(clippedKeyLine, c3X + 1, ry + 2.3);
+      }
     }
   }
 
@@ -283,21 +386,33 @@ export async function exportPrePlanToPdf(
   const c4Addr = doc.splitTextToSize(plan.address.toUpperCase(), w4 - 6);
   doc.text(c4Addr, c4X + w4 / 2, hY + 6.5 - (c4Addr.length - 1) * 2, { align: "center" });
 
+  doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   const accessLbl = `${plan.accessCodeLabel ?? "DOOR CODES"}:`;
   doc.setTextColor(...RED_TEXT);
   doc.text(accessLbl, c4X + 2.5, hY + 17.5);
+  const accessValX = c4X + 2.5 + doc.getTextWidth(accessLbl) + 2;
+  const accessValMaxW = Math.max(8, c4X + w4 - 2 - accessValX);
+  const clippedDoorCodes =
+    (doc.splitTextToSize((plan.doorCodes || "").toUpperCase(), accessValMaxW) as string[])[0] ?? "";
   doc.setTextColor(...BLACK);
-  doc.text((plan.doorCodes || "").toUpperCase(), c4X + 28, hY + 17.5);
+  doc.text(clippedDoorCodes, accessValX, hY + 17.5);
 
   doc.setTextColor(...RED_TEXT);
   doc.text("ASE No.", c4X + 2.5, hY + 23);
+  const aseValX = c4X + 2.5 + doc.getTextWidth("ASE No.") + 2;
+  const aseValMaxW = Math.max(8, c4X + w4 - 2 - aseValX);
   if (plan.isAlarmedPremises && plan.aseNumber) {
     doc.setTextColor(...BLACK);
-    doc.text(plan.aseNumber.toUpperCase(), c4X + 24, hY + 23);
+    const clippedAse =
+      (doc.splitTextToSize(plan.aseNumber.toUpperCase(), aseValMaxW) as string[])[0] ?? "";
+    doc.text(clippedAse, aseValX, hY + 23);
   } else {
     doc.setTextColor(...RED_TEXT);
-    doc.text("NOT AN ALARMED PREMISES", c4X + 24, hY + 23);
+    const clippedNoAse =
+      (doc.splitTextToSize("NOT AN ALARMED PREMISES", aseValMaxW) as string[])[0] ??
+      "NOT AN ALARMED PREMISES";
+    doc.text(clippedNoAse, aseValX, hY + 23);
   }
 
   // Col 5: Map Ref
@@ -312,8 +427,8 @@ export async function exportPrePlanToPdf(
   doc.text((plan.mapRef || "-").toUpperCase(), c5X + w5 / 2, hY + 17, { align: "center" });
 
   // Sub-header row: BRIGADE AREA + RESPONSE
-  const subY = hY + hH + 2;
-  const subH = 10;
+  const subY = PDF_PAGE1_LAYOUT.subHeaderY;
+  const subH = PDF_PAGE1_LAYOUT.subHeaderH;
   const sb1 = CONTENT_W * 0.195;
   const sb2 = CONTENT_W * 0.325;
   const sb3 = CONTENT_W * 0.11;
@@ -348,7 +463,7 @@ export async function exportPrePlanToPdf(
   const rightX = MARGIN + leftW + 8;
   const rightW = CONTENT_W - leftW - 8;
 
-  let curY = subY + subH + 3;
+  let curY = PDF_PAGE1_LAYOUT.bodyStartY;
 
   // APPLIANCES
   const applianceBody = [
@@ -512,25 +627,35 @@ export async function exportPrePlanToPdf(
   });
 
   // SERVICES
-  const servicesH = plan.services.solarPvIsolation ? 17.5 : 14;
+  const lblCol = valW * 0.36;
+  const serviceInputRows: Array<[string, string]> = [
+    ["Main Switch Board:", plan.services.mainSwitchBoard],
+    ["Gas Isolation:", plan.services.gasIsolation],
+    ["Water Isolation Point:", plan.services.waterIsolation],
+  ];
+  if (plan.services.solarPvIsolation) {
+    serviceInputRows.push(["PV / Solar Isolation:", plan.services.solarPvIsolation]);
+  }
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.8);
+  const serviceMaxW = valW - lblCol - 3;
+  const wrappedServices = serviceInputRows.map(([k, v]) => ({
+    label: k,
+    lines: wrapMultiline(doc, v.toUpperCase(), serviceMaxW),
+  }));
+  const totalServiceLines = wrappedServices.reduce((acc, row) => acc + row.lines.length, 0);
+  const serviceLineStep = 3.6;
+  const servicesH = Math.max(serviceInputRows.length * 3.8 + 2.6, totalServiceLines * serviceLineStep + 2.8);
   drawSidebarRow("SERVICES", servicesH, (cx, cy) => {
-    const lblCol = valW * 0.36;
+    let yy = cy + 3.8;
     doc.setFontSize(7.8);
-    const rows: Array<[string, string]> = [
-      ["Main Switch Board:", plan.services.mainSwitchBoard],
-      ["Gas Isolation:", plan.services.gasIsolation],
-      ["Water Isolation Point:", plan.services.waterIsolation],
-    ];
-    if (plan.services.solarPvIsolation) {
-      rows.push(["PV / Solar Isolation:", plan.services.solarPvIsolation]);
-    }
-    rows.forEach(([k, v], i) => {
-      const yy = cy + 3.8 + i * 3.8;
+    for (const row of wrappedServices) {
       doc.setFont("helvetica", "bold");
-      doc.text(k, cx + 2, yy);
+      doc.text(row.label, cx + 2, yy);
       doc.setFont("helvetica", "normal");
-      doc.text(v.toUpperCase().slice(0, 60), cx + lblCol, yy);
-    });
+      drawLinesAtStep(doc, row.lines, cx + lblCol, yy, serviceLineStep);
+      yy += Math.max(serviceLineStep, row.lines.length * serviceLineStep);
+    }
   });
 
   // OCCUPANCY
@@ -560,41 +685,82 @@ export async function exportPrePlanToPdf(
   });
 
   // SPECIAL INFO
-  const specialH = Math.max(15, plan.specialInfo.length * 4.5 + 4);
+  const visibleSpecial = plan.specialInfo.slice(0, 6);
+  doc.setFontSize(7.8);
+  const wrappedSpecial = visibleSpecial.map((item) => {
+    doc.setFont("helvetica", item.highlight ? "bold" : "normal");
+    return {
+      highlight: item.highlight,
+      lines: wrapMultiline(doc, item.text, valW - 6),
+    };
+  });
+  const totalSpecialLines = wrappedSpecial.reduce((acc, s) => acc + s.lines.length, 0);
+  const specialLineStep = 3.5;
+  const specialH = Math.max(13, totalSpecialLines * specialLineStep + 4);
   drawSidebarRow("SPECIAL INFO", specialH, (cx, cy) => {
-    let yy = cy + 4;
+    if (visibleSpecial.length === 0) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.8);
+      doc.text("-", cx + valW / 2, cy + specialH / 2 + 1, { align: "center" });
+      return;
+    }
+    const lineCount = Math.max(1, totalSpecialLines);
+    let yy = cy + specialH / 2 - ((lineCount - 1) * specialLineStep - 2.1) / 2;
     doc.setFontSize(7.8);
-    for (const item of plan.specialInfo.slice(0, 6)) {
+    for (const item of wrappedSpecial) {
       doc.setFont("helvetica", item.highlight ? "bold" : "normal");
       doc.setTextColor(...(item.highlight ? RED_TEXT : BLACK));
-      const lines = doc.splitTextToSize(item.text, valW - 6);
-      doc.text(lines, cx + valW / 2, yy, { align: "center" });
-      yy += lines.length * 3.5;
+      drawLinesAtStep(doc, item.lines, cx + valW / 2, yy, specialLineStep, "center");
+      yy += item.lines.length * specialLineStep;
     }
     doc.setTextColor(...BLACK);
   });
 
   // CONTACTS
-  const contactsH = 15.5;
+  const contactInputItems: Array<[string, string]> = [
+    ["Business Hours:", plan.contacts.businessHours],
+    ["After Hours:", plan.contacts.afterHours],
+    ["Security:", plan.contacts.security],
+  ];
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7.8);
+  const contactMaxW = valW - lblCol - 3;
+  const wrappedContacts = contactInputItems.map(([k, v]) => ({
+    label: k,
+    lines: wrapMultiline(doc, v, contactMaxW),
+  }));
+  const totalContactLines = wrappedContacts.reduce((acc, c) => acc + c.lines.length, 0);
+  const contactLineStep = 3.6;
+  const contactsH = Math.max(15.5, totalContactLines * contactLineStep + 3.2);
   drawSidebarRow("CONTACTS", contactsH, (cx, cy) => {
-    const lblCol = valW * 0.36;
+    doc.setFont("helvetica", "bold");
     doc.setFontSize(7.8);
     let yy = cy + 4;
-    const items: Array<[string, string]> = [
-      ["Business Hours:", plan.contacts.businessHours],
-      ["After Hours:", plan.contacts.afterHours],
-      ["Security:", plan.contacts.security],
-    ];
-    for (const [k, v] of items) {
-      doc.setFont("helvetica", "bold");
-      doc.text(k, cx + 2, yy);
-      const dy = drawWrappedField(doc, v.split("\n")[0] || "", cx + lblCol, yy, valW - lblCol - 3, 3.6);
-      yy += Math.max(3.8, dy);
+    for (const row of wrappedContacts) {
+      doc.text(row.label, cx + 2, yy);
+      drawLinesAtStep(doc, row.lines, cx + lblCol, yy, contactLineStep);
+      yy += Math.max(contactLineStep, row.lines.length * contactLineStep);
     }
   });
 
-  // Remaining vertical budget for HAZARDS + WATER SUPPLY
-  const waterH = 18;
+  // WATER SUPPLY geometry (computed before HAZARDS so HAZARDS fills remaining height)
+  const waterInputRows: Array<[string, string]> = [
+    ["Primary Main Location", plan.waterSupply.primaryMain],
+    ["Secondary Main Location", plan.waterSupply.secondaryMain],
+    ["Ring Main Location", plan.waterSupply.ringMain],
+    ["Other", plan.waterSupply.other],
+  ];
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.8);
+  const waterMaxW = valW - lblCol - 3;
+  const wrappedWater = waterInputRows.map(([k, v]) => ({
+    label: k,
+    lines: wrapMultiline(doc, v, waterMaxW),
+  }));
+  const totalWaterLines = wrappedWater.reduce((acc, w) => acc + w.lines.length, 0);
+  const waterLineStep = 3.6;
+  const waterH = Math.max(17.5, totalWaterLines * waterLineStep + 2.8);
+
   const bottomLimit = PAGE_H - MARGIN;
   const hazardsH = Math.max(24, bottomLimit - curY - waterH);
 
@@ -612,56 +778,64 @@ export async function exportPrePlanToPdf(
       xx += colW[i];
     });
 
+    const hazardsNoteLines = plan.hazardsNote
+      ? wrapMultiline(doc, plan.hazardsNote.toUpperCase(), valW - 4)
+      : [];
+    const noteReserveH = hazardsNoteLines.length > 0 ? hazardsNoteLines.length * 3.4 + 2 : 0;
+    const rowStopY = cy + hazardsH - noteReserveH - 1.5;
+
     let yy = cy + 8.5;
     for (const row of plan.hazards.slice(0, 8)) {
-      if (yy > cy + hazardsH - 4) break;
+      if (yy > rowStopY) break;
       doc.setFont("helvetica", "bold");
-      doc.text(row.product.toUpperCase().slice(0, 28), cx + 1.5, yy);
+      const prod = (doc.splitTextToSize(row.product.toUpperCase(), colW[0] - 3) as string[])[0] ?? "";
+      doc.text(prod, cx + 1.5, yy);
+
       doc.setFont("helvetica", "normal");
-      doc.text(row.quantity.slice(0, 12), cx + colW[0] + 1.5, yy);
-      doc.text(row.location.toUpperCase().slice(0, 28), cx + colW[0] + colW[1] + 1.5, yy);
+      const qty = (doc.splitTextToSize(row.quantity, colW[1] - 3) as string[])[0] ?? "";
+      doc.text(qty, cx + colW[0] + 1.5, yy);
+
+      const loc = (doc.splitTextToSize(row.location.toUpperCase(), colW[2] - 3) as string[])[0] ?? "";
+      doc.text(loc, cx + colW[0] + colW[1] + 1.5, yy);
+
       doc.setFont("helvetica", "bold");
-      doc.text(row.hb76.slice(0, 12), cx + colW[0] + colW[1] + colW[2] + 1.5, yy);
+      const hb = (doc.splitTextToSize(row.hb76, colW[3] - 3) as string[])[0] ?? "";
+      doc.text(hb, cx + colW[0] + colW[1] + colW[2] + 1.5, yy);
       yy += 3.8;
     }
 
-    if (plan.hazardsNote) {
+    if (hazardsNoteLines.length > 0) {
       doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
       doc.setTextColor(...RED_TEXT);
-      doc.text(plan.hazardsNote.toUpperCase(), cx + valW / 2, cy + hazardsH - 2, {
-        align: "center",
-      });
+      const noteStartY = cy + hazardsH - hazardsNoteLines.length * 3.4 + 1.4;
+      drawLinesAtStep(doc, hazardsNoteLines, cx + valW / 2, noteStartY, 3.4, "center");
       doc.setTextColor(...BLACK);
     }
   });
 
   // WATER SUPPLY
   drawSidebarRow("WATER SUPPLY", waterH, (cx, cy) => {
-    const lblCol = valW * 0.36;
+    let yy = cy + 3.8;
     doc.setFontSize(7.8);
-    const rows: Array<[string, string]> = [
-      ["Primary Main Location", plan.waterSupply.primaryMain],
-      ["Secondary Main Location", plan.waterSupply.secondaryMain],
-      ["Ring Main Location", plan.waterSupply.ringMain],
-      ["Other", plan.waterSupply.other],
-    ];
-    rows.forEach(([k, v], i) => {
-      const yy = cy + 4 + i * 3.8;
+    for (const row of wrappedWater) {
       doc.setFont("helvetica", "bold");
-      doc.text(k, cx + 2, yy);
+      doc.text(row.label, cx + 2, yy);
       doc.setFont("helvetica", "normal");
-      doc.text(v.slice(0, 58), cx + lblCol, yy);
-    });
+      drawLinesAtStep(doc, row.lines, cx + lblCol, yy, waterLineStep);
+      yy += Math.max(waterLineStep, row.lines.length * waterLineStep);
+    }
   });
 
   // Outer strong border around blue matrix
   doc.setLineWidth(0.5);
   doc.rect(MARGIN, matrixTop, leftW, curY - matrixTop, "S");
 
-  // Right Column on Page 1
-  let rightY = subY + 2;
+  // Right Column on Page 1 (aligned with left bodyStartY below sub-header / RESPONSE box)
+  let rightY = PDF_PAGE1_LAYOUT.bodyStartY;
   const stampH = 14;
   const rightContentBottom = PAGE_H - MARGIN - stampH - 4;
+  const streetHeaderOverhead = 7 + (plan.streetViewCaption ? 5 : 0) + 4;
 
   if (plan.showFirePanelSection) {
     doc.setFillColor(...GREY_HEADER);
@@ -679,15 +853,8 @@ export async function exportPrePlanToPdf(
       rightY += 5;
     }
 
-    const panelImgH = Math.min(72, (rightContentBottom - rightY) * 0.48);
-    const validFip = fipImgs.filter((i): i is LoadedImage => i !== null);
-    if (validFip.length === 1) {
-      drawImageContain(doc, validFip[0], rightX, rightY, rightW, panelImgH);
-    } else if (validFip.length === 2) {
-      const halfW = (rightW - 4) / 2;
-      drawImageContain(doc, validFip[0], rightX, rightY, halfW, panelImgH);
-      drawImageContain(doc, validFip[1], rightX + halfW + 4, rightY, halfW, panelImgH);
-    }
+    const panelImgH = Math.min(88, Math.max(40, (rightContentBottom - rightY - streetHeaderOverhead) * 0.48));
+    drawPhotoSlots(doc, plan.firePanelPhotos, fipImgs, rightX, rightY, rightW, panelImgH);
     rightY += panelImgH + 4;
   }
 
@@ -708,14 +875,7 @@ export async function exportPrePlanToPdf(
   }
 
   const streetImgH = Math.max(30, rightContentBottom - rightY);
-  const validStreet = streetImgs.filter((i): i is LoadedImage => i !== null);
-  if (validStreet.length === 1) {
-    drawImageContain(doc, validStreet[0], rightX, rightY, rightW, streetImgH);
-  } else if (validStreet.length === 2) {
-    const halfW = (rightW - 4) / 2;
-    drawImageContain(doc, validStreet[0], rightX, rightY, halfW, streetImgH);
-    drawImageContain(doc, validStreet[1], rightX + halfW + 4, rightY, halfW, streetImgH);
-  }
+  drawPhotoSlots(doc, plan.streetViewPhotos, streetImgs, rightX, rightY, rightW, streetImgH);
 
   // Bottom-Right Review Stamp
   const stampW = rightW * 0.7;
@@ -859,42 +1019,96 @@ export async function exportPrePlanToPdf(
         doc.setFont("helvetica", "bold");
         doc.setFontSize(9.5);
         doc.setTextColor(...BLACK);
-        doc.text(page.title.toUpperCase(), MARGIN + 3, py + 4.8);
+        const titleText = page.title.toUpperCase();
+        doc.text(titleText, MARGIN + 3, py + 4.8);
+        if (page.notes?.trim()) {
+          const titleW = doc.getTextWidth(titleText);
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(8.5);
+          const noteMaxW = Math.max(40, CONTENT_W - titleW - 12);
+          const clippedNote = (doc.splitTextToSize(page.notes.trim(), noteMaxW) as string[])[0] ?? "";
+          if (clippedNote) {
+            doc.text(clippedNote, MARGIN + CONTENT_W - 3, py + 4.8, { align: "right" });
+          }
+        }
         py += 9;
       }
 
       if (page.layout === "chemical-manifest" && page.chemicals && page.chemicals.length > 0) {
-        autoTable(doc, {
-          startY: py,
-          margin: { left: MARGIN, right: MARGIN },
-          head: [["Chemical", "Location", "Class", "Package group", "Max qty"]],
-          body: page.chemicals.map((c) => [
-            c.chemical,
-            c.location,
-            c.hazardClass,
-            c.packingGroup,
-            c.maxQty,
-          ]),
-          theme: "grid",
-          styles: {
-            font: "helvetica",
-            fontSize: 8,
-            cellPadding: 1.5,
-            lineColor: BLACK,
-            lineWidth: 0.25,
-            textColor: BLACK,
-            halign: "center",
-          },
-          headStyles: {
-            fillColor: GREY_HEADER,
-            textColor: BLACK,
-            fontStyle: "bold",
-          },
-        });
-        py = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? py) + 4;
+        const chemRows = page.chemicals.map((c) => [
+          c.chemical,
+          c.location,
+          c.hazardClass,
+          c.packingGroup,
+          c.maxQty,
+        ]);
+        const head = [["Chemical", "Location", "Class", "Package group", "Max qty"]];
+        if (chemRows.length > 8) {
+          const splitAt = Math.ceil(chemRows.length / 2);
+          const leftRows = chemRows.slice(0, splitAt);
+          const rightRows = chemRows.slice(splitAt);
+          const gap = 5;
+          const halfW = (CONTENT_W - gap) / 2;
+          const splitTableCommon = {
+            startY: py,
+            tableWidth: halfW,
+            head,
+            theme: "grid" as const,
+            styles: {
+              font: "helvetica",
+              fontSize: 7.5,
+              cellPadding: 1.2,
+              lineColor: BLACK,
+              lineWidth: 0.25,
+              textColor: BLACK,
+              halign: "center" as const,
+            },
+            headStyles: {
+              fillColor: GREY_HEADER,
+              textColor: BLACK,
+              fontStyle: "bold" as const,
+            },
+          };
+          autoTable(doc, {
+            ...splitTableCommon,
+            margin: { left: MARGIN, right: PAGE_W - MARGIN - halfW },
+            body: leftRows,
+          });
+          const leftFinalY = getLastTableFinalY(doc, py);
+          autoTable(doc, {
+            ...splitTableCommon,
+            margin: { left: MARGIN + halfW + gap, right: MARGIN },
+            body: rightRows,
+          });
+          const rightFinalY = getLastTableFinalY(doc, py);
+          py = Math.max(leftFinalY, rightFinalY) + 4;
+        } else {
+          autoTable(doc, {
+            startY: py,
+            margin: { left: MARGIN, right: MARGIN },
+            head,
+            body: chemRows,
+            theme: "grid",
+            styles: {
+              font: "helvetica",
+              fontSize: 8,
+              cellPadding: 1.5,
+              lineColor: BLACK,
+              lineWidth: 0.25,
+              textColor: BLACK,
+              halign: "center",
+            },
+            headStyles: {
+              fillColor: GREY_HEADER,
+              textColor: BLACK,
+              fontStyle: "bold",
+            },
+          });
+          py = getLastTableFinalY(doc, py) + 4;
+        }
       }
 
-      const imgs = await Promise.all(page.items.map((item) => loadImageForPdf(item.url)));
+      const imgs = await Promise.all(page.items.map((item) => loadImg(item.url)));
       const availH = PAGE_H - MARGIN - py;
 
       if ((page.layout === "single" || page.layout === "chemical-manifest") && imgs[0]) {
@@ -943,6 +1157,14 @@ export async function exportPrePlanToPdf(
     }
   }
 
+  return doc;
+}
+
+export async function exportPrePlanToPdf(
+  plan: PrePlanDetail,
+  options: { includeMapPage?: boolean; includeSupplementaryPages?: boolean } = {},
+): Promise<void> {
+  const doc = await buildPrePlanPdfDocument(plan, options);
   const safeName = plan.premisesName
     .replace(/[^a-zA-Z0-9 _-]+/g, "")
     .trim()

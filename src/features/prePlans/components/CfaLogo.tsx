@@ -1,28 +1,41 @@
 import { TACTICAL_MARKER_META } from "../constants";
 import type { MapMarkerCategory } from "../types";
 
+const CHECKER_CELLS = [0, 1, 2].flatMap((row) =>
+  [0, 1, 2, 3, 4]
+    .filter((col) => (row + col) % 2 === 0)
+    .map((col) => ({ row, col })),
+);
+
 export function CfaLogo({ className = "h-12 w-12" }: { className?: string }) {
   return (
     <svg
-      viewBox="0 0 100 94"
+      viewBox="0 0 100 100"
       className={className}
       aria-label="CFA emblem"
       role="img"
     >
-      <rect x="2" y="2" width="96" height="90" fill="#FFFFFF" stroke="#000000" strokeWidth="3.5" />
-      <rect x="7" y="7" width="86" height="80" fill="none" stroke="#000000" strokeWidth="1.5" />
-      {/* Top 3x2 checkerboard */}
-      <rect x="14" y="13" width="24" height="16" fill="#000000" />
-      <rect x="62" y="13" width="24" height="16" fill="#000000" />
-      <rect x="38" y="29" width="24" height="16" fill="#000000" />
+      <rect x="2" y="2" width="96" height="96" fill="#FFFFFF" stroke="#000000" strokeWidth="3.8" />
+      {/* Authentic 5x3 CFA checkerboard */}
+      {CHECKER_CELLS.map(({ row, col }) => (
+        <rect
+          key={`${row}-${col}`}
+          x={15 + col * 14}
+          y={11.4 + row * 14}
+          width="14"
+          height="14"
+          fill="#000000"
+        />
+      ))}
       <text
         x="50"
-        y="78"
+        y="88"
         textAnchor="middle"
         fill="#000000"
-        fontFamily="Arial, Helvetica, sans-serif"
+        fontFamily="'Arial Black', Arial, Helvetica, sans-serif"
         fontWeight="900"
-        fontSize="35"
+        fontStyle="italic"
+        fontSize="34"
         letterSpacing="-1"
       >
         CFA
