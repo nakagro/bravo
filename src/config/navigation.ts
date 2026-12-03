@@ -18,6 +18,7 @@ import {
   ClipboardCheck,
   ShieldCheck,
   Monitor,
+  MapPinned,
 } from "lucide-react";
 import { MaskVentilatorIcon } from "@/components/icons/MaskVentilatorIcon";
 
@@ -138,6 +139,18 @@ export const NAV_ITEMS: NavItem[] = [
       bg: "bg-orange-100 dark:bg-orange-900/20",
       bgHover: "group-hover:bg-orange-200 dark:group-hover:bg-orange-900/40",
       fg: "text-orange-600 dark:text-orange-400",
+    },
+  },
+  {
+    id: "prePlans",
+    label: "Pre-Plans",
+    path: "/pre-plans",
+    icon: MapPinned,
+    group: "operations",
+    color: {
+      bg: "bg-sky-100 dark:bg-sky-900/20",
+      bgHover: "group-hover:bg-sky-200 dark:group-hover:bg-sky-900/40",
+      fg: "text-sky-600 dark:text-sky-400",
     },
   },
   // --- Equipment ---

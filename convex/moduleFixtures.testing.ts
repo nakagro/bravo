@@ -10,7 +10,7 @@ import type { DataModel } from "./_generated/dataModel";
 
 const ALL_MODULES = [
   "dashboard", "links", "hoses", "keys", "availability", "availabilityAdmin",
-  "dutyCrew", "fireReports", "inventory", "inventoryAdmin", "memberRecords",
+  "dutyCrew", "fireReports", "prePlans", "prePlansAdmin", "inventory", "inventoryAdmin", "memberRecords",
   "memberRecordsAdmin", "vehicleFaults", "bookings", "bookingsAdmin", "settings",
   "feedback", "equipment", "equipmentAdmin", "baSkills", "baSkillsAdmin",
   "training", "events", "eventsAdmin", "calendar", "calendarWrite", "actions",

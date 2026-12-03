@@ -56,6 +56,10 @@ const EventDetailPage = lazy(() => import("./pages/EventDetailPage").then((m) =>
 const ActionsPage = lazy(() => import("./pages/ActionsPage").then((m) => ({ default: m.ActionsPage })));
 const AvailabilityPage = lazy(() => import("./pages/AvailabilityPage").then((m) => ({ default: m.AvailabilityPage })));
 const FireReportsPage = lazy(() => import("./pages/FireReportsPage").then((m) => ({ default: m.FireReportsPage })));
+const PrePlansPage = lazy(() => import("./features/prePlans/pages/PrePlansPage").then((m) => ({ default: m.PrePlansPage })));
+const PrePlanDetailPage = lazy(() => import("./features/prePlans/pages/PrePlanDetailPage").then((m) => ({ default: m.PrePlanDetailPage })));
+const PrePlanEditorPage = lazy(() => import("./features/prePlans/pages/PrePlanEditorPage").then((m) => ({ default: m.PrePlanEditorPage })));
+const PrePlanPrintPage = lazy(() => import("./features/prePlans/pages/PrePlanPrintPage").then((m) => ({ default: m.PrePlanPrintPage })));
 const FeedbackPage = lazy(() => import("./pages/FeedbackPage").then((m) => ({ default: m.FeedbackPage })));
 const UserSettingsPage = lazy(() => import("./pages/UserSettingsPage").then((m) => ({ default: m.UserSettingsPage })));
 const AdminSettingsPage = lazy(() => import("./pages/AdminPage").then((m) => ({ default: m.AdminSettingsPage })));
@@ -350,6 +354,31 @@ function AuthenticatedApp() {
           <Route path="/fire-reports" element={
             <ProtectedRoute moduleId="fireReports">
               <FireReportsPage />
+            </ProtectedRoute>
+          } />
+          <Route path="/pre-plans" element={
+            <ProtectedRoute moduleId="prePlans">
+              <PrePlansPage />
+            </ProtectedRoute>
+          } />
+          <Route path="/pre-plans/new" element={
+            <ProtectedRoute moduleId="prePlansAdmin">
+              <PrePlanEditorPage />
+            </ProtectedRoute>
+          } />
+          <Route path="/pre-plans/:prePlanId/edit" element={
+            <ProtectedRoute moduleId="prePlansAdmin">
+              <PrePlanEditorPage />
+            </ProtectedRoute>
+          } />
+          <Route path="/pre-plans/:prePlanId/print" element={
+            <ProtectedRoute moduleId="prePlans">
+              <PrePlanPrintPage />
+            </ProtectedRoute>
+          } />
+          <Route path="/pre-plans/:prePlanId" element={
+            <ProtectedRoute moduleId="prePlans">
+              <PrePlanDetailPage />
             </ProtectedRoute>
           } />
           <Route path="/feedback" element={

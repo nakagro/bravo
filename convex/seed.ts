@@ -172,6 +172,22 @@ export const seedDevDatabase = internalMutation({
         minimumRank: "Firefighter",
       },
       {
+        moduleId: "prePlans",
+        moduleName: "Pre-Plans",
+        isEnabled: true,
+        adminOnly: false,
+        requiredRoles: [],
+        minimumRank: "Probationary",
+      },
+      {
+        moduleId: "prePlansAdmin",
+        moduleName: "Pre-Plans Admin",
+        isEnabled: true,
+        adminOnly: false,
+        requiredRoles: [],
+        minimumRank: "Lieutenant",
+      },
+      {
         moduleId: "applianceChecks",
         moduleName: "Appliance Checks",
         isEnabled: true,

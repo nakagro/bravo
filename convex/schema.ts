@@ -29,6 +29,26 @@ import {
   turnoutOverridesValidator,
   turnoutSimulationStoredValidator,
 } from "./lib/turnoutControlValidators";
+import {
+  accessCodeLabelValidator,
+  mapAnnotationValidator,
+  mapBaseLayerValidator,
+  prePlanAlarmTypesValidator,
+  prePlanAppliancesValidator,
+  prePlanAuditActionValidator,
+  prePlanChemicalRowValidator,
+  prePlanContactsValidator,
+  prePlanEscalationValidator,
+  prePlanHazardValidator,
+  prePlanOccupancyValidator,
+  prePlanPageItemValidator,
+  prePlanPageLayoutValidator,
+  prePlanPhotoValidator,
+  prePlanServicesValidator,
+  prePlanSpecialInfoItemValidator,
+  prePlanStatusValidator,
+  prePlanWaterSupplyValidator,
+} from "./lib/prePlanValidators";
 
 // We need to keep all the original auth fields and add our custom ones
 const extendedAuthTables = {
@@ -1965,6 +1985,116 @@ const applicationTables = {
   })
     .index("by_createdAt", ["createdAt"])
     .index("by_site_createdAt", ["siteId", "createdAt"]),
+
+  // Pre-Plans: Brigade tactical pre-incident plans matching A3 CFA sheets
+  prePlans: defineTable({
+    planNumber: v.optional(v.string()),
+    premisesName: v.string(),
+    address: v.string(),
+    suburb: v.optional(v.string()),
+    mapRef: v.optional(v.string()),
+    brigadeArea: v.optional(v.string()),
+    brigadeName: v.optional(v.string()),
+    responseCode: v.optional(v.string()),
+    status: prePlanStatusValidator,
+    circulated: v.optional(v.boolean()),
+
+    // Keys & Alarm header strip
+    hasKeys: v.boolean(),
+    linkedKeyId: v.optional(v.id("keys")),
+    keyPegLabel: v.optional(v.string()),
+    keyItemsSummary: v.optional(v.array(v.string())),
+    alarmNumber: v.optional(v.string()),
+    isAlarmedPremises: v.boolean(),
+    aseNumber: v.optional(v.string()),
+    accessCodeLabel: v.optional(accessCodeLabelValidator),
+    doorCodes: v.optional(v.string()),
+
+    // Tactical deployment tables & premises matrix
+    appliances: prePlanAppliancesValidator,
+    escalation: prePlanEscalationValidator,
+    businessType: v.string(),
+    fipLocation: v.string(),
+    alarmTypes: prePlanAlarmTypesValidator,
+    services: prePlanServicesValidator,
+    occupancy: prePlanOccupancyValidator,
+    specialInfo: v.array(prePlanSpecialInfoItemValidator),
+    contacts: prePlanContactsValidator,
+    hazards: v.array(prePlanHazardValidator),
+    hazardsNote: v.optional(v.string()),
+    waterSupply: prePlanWaterSupplyValidator,
+
+    // Page 1 visual blocks
+    showFirePanelSection: v.boolean(),
+    firePanelCaption: v.optional(v.string()),
+    firePanelPhotos: v.array(prePlanPhotoValidator),
+    streetViewCaption: v.optional(v.string()),
+    streetViewPhotos: v.array(prePlanPhotoValidator),
+
+    // Review stamp
+    dateChecked: v.optional(v.number()),
+    checkedByName: v.optional(v.string()),
+    checkedByUserId: v.optional(v.id("users")),
+    reviewDate: v.optional(v.number()),
+
+    createdBy: v.id("users"),
+    updatedBy: v.id("users"),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_status", ["status"])
+    .index("by_reviewDate", ["reviewDate"])
+    .index("by_brigadeName", ["brigadeName"])
+    .index("by_linkedKeyId", ["linkedKeyId"])
+    .index("by_updatedAt", ["updatedAt"])
+    .searchIndex("search_premises", {
+      searchField: "premisesName",
+      filterFields: ["status", "brigadeName"],
+    }),
+
+  // 1:1 tactical site map & annotations (kept separate from prePlans to keep list reads lean)
+  prePlanMaps: defineTable({
+    prePlanId: v.id("prePlans"),
+    enabled: v.boolean(),
+    includeInPrint: v.boolean(),
+    title: v.optional(v.string()),
+    latitude: v.number(),
+    longitude: v.number(),
+    zoom: v.number(),
+    bearing: v.number(),
+    baseLayer: mapBaseLayerValidator,
+    routeNotes: v.optional(v.string()),
+    annotations: v.array(mapAnnotationValidator),
+    snapshotStorageId: v.optional(v.id("_storage")),
+    snapshotUpdatedAt: v.optional(v.number()),
+    updatedBy: v.id("users"),
+    updatedAt: v.number(),
+  }).index("by_prePlanId", ["prePlanId"]),
+
+  // Supplementary A3 pages (floor plans, evacuation diagrams, photo grids, chemical manifests)
+  prePlanPages: defineTable({
+    prePlanId: v.id("prePlans"),
+    order: v.number(),
+    title: v.string(),
+    layout: prePlanPageLayoutValidator,
+    items: v.array(prePlanPageItemValidator),
+    chemicals: v.optional(v.array(prePlanChemicalRowValidator)),
+    notes: v.optional(v.string()),
+    updatedBy: v.id("users"),
+    updatedAt: v.number(),
+  }).index("by_prePlanId_and_order", ["prePlanId", "order"]),
+
+  // Audit history for pre-plan changes and annual reviews
+  prePlanAudit: defineTable({
+    prePlanId: v.id("prePlans"),
+    action: prePlanAuditActionValidator,
+    actorId: v.id("users"),
+    actorName: v.string(),
+    summary: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_prePlanId_and_createdAt", ["prePlanId", "createdAt"])
+    .index("by_createdAt", ["createdAt"]),
 };
 
 export default defineSchema({

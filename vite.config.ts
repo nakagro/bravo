@@ -281,6 +281,11 @@ export default defineConfig(({ mode }) => {
         manualChunks(id) {
           if (!id.includes("node_modules")) return;
 
+          // Maps — MapLibre GL JS (lazy-loaded only on Pre-Plans map view/editor)
+          if (id.includes("maplibre-gl")) {
+            return "vendor-maps";
+          }
+
           // PDF generation — large libs only used in specific features
           if (
             id.includes("jspdf") ||
