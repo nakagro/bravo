@@ -480,7 +480,9 @@ export async function exportPrePlanToPdf(
     doc.setFont("helvetica", "bold");
     doc.setFontSize(10.5);
     doc.setTextColor(...BLACK);
-    const fipText = plan.isAlarmedPremises ? plan.fipLocation : "NOT AN ALARMED PREMISES";
+    const fipText =
+      plan.fipLocation.trim() ||
+      (plan.isAlarmedPremises ? "-" : "NOT AN ALARMED PREMISES");
     const fipLines = doc.splitTextToSize(fipText.toUpperCase(), midW - 6);
     doc.text(fipLines, cx + midW / 2, cy + 10.5 - (fipLines.length - 1) * 2.2, {
       align: "center",

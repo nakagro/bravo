@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   action,
+  internalMutation,
   internalQuery,
   mutation,
   query,
@@ -1707,5 +1708,114 @@ export const searchAddress = action({
     } finally {
       clearTimeout(timer);
     }
+  },
+});
+
+export const generateInternalUploadUrl = internalMutation({
+  args: {},
+  returns: v.string(),
+  handler: async (ctx) => {
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
+const importPageInputValidator = v.object({
+  title: v.string(),
+  layout: prePlanPageLayoutValidator,
+  items: v.array(prePlanPageItemValidator),
+  chemicals: v.optional(v.array(prePlanChemicalRowValidator)),
+  notes: v.optional(v.string()),
+});
+
+export const importPrePlanInternal = internalMutation({
+  args: {
+    ...prePlanInputFields,
+    pages: v.optional(v.array(importPageInputValidator)),
+    actorUserId: v.optional(v.id("users")),
+  },
+  returns: v.id("prePlans"),
+  handler: async (ctx, args) => {
+    let actor: Doc<"users"> | null = args.actorUserId
+      ? await ctx.db.get("users", args.actorUserId)
+      : null;
+
+    if (!actor) {
+      actor = await ctx.db
+        .query("users")
+        .withIndex("by_isAdmin", (q) => q.eq("isAdmin", true))
+        .first();
+    }
+    if (!actor) {
+      actor = await ctx.db.query("users").first();
+    }
+    if (!actor) {
+      throw new ConvexError("No user available to attribute imported pre-plan");
+    }
+
+    assertValidPrePlanPayload(args);
+
+    const pages = args.pages ?? [];
+    if (pages.length > PRE_PLAN_MAX_PAGES) {
+      throw new ConvexError(
+        `A pre-plan can have at most ${PRE_PLAN_MAX_PAGES} supplementary pages`,
+      );
+    }
+    for (const page of pages) {
+      assertValidPageInput(page);
+    }
+
+    const { pages: _pages, actorUserId: _actorUserId, ...planFields } = args;
+    void _pages;
+    void _actorUserId;
+
+    const now = Date.now();
+    const prePlanId = await ctx.db.insert("prePlans", {
+      ...planFields,
+      planNumber: cleanOptionalString(planFields.planNumber),
+      premisesName: planFields.premisesName.trim(),
+      address: planFields.address.trim(),
+      suburb: cleanOptionalString(planFields.suburb),
+      mapRef: cleanOptionalString(planFields.mapRef),
+      brigadeArea: cleanOptionalString(planFields.brigadeArea),
+      brigadeName: cleanOptionalString(planFields.brigadeName),
+      responseCode: cleanOptionalString(planFields.responseCode),
+      keyPegLabel: cleanOptionalString(planFields.keyPegLabel),
+      alarmNumber: cleanOptionalString(planFields.alarmNumber),
+      aseNumber: cleanOptionalString(planFields.aseNumber),
+      doorCodes: cleanOptionalString(planFields.doorCodes),
+      hazardsNote: cleanOptionalString(planFields.hazardsNote),
+      firePanelCaption: cleanOptionalString(planFields.firePanelCaption),
+      streetViewCaption: cleanOptionalString(planFields.streetViewCaption),
+      checkedByName: cleanOptionalString(planFields.checkedByName),
+      createdBy: actor._id,
+      updatedBy: actor._id,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    for (let i = 0; i < pages.length; i++) {
+      const page = pages[i];
+      await ctx.db.insert("prePlanPages", {
+        prePlanId,
+        order: i,
+        title: page.title.trim(),
+        layout: page.layout,
+        items: page.items,
+        chemicals: page.chemicals,
+        notes: cleanOptionalString(page.notes),
+        updatedBy: actor._id,
+        updatedAt: now,
+      });
+    }
+
+    await appendAudit(ctx, {
+      prePlanId,
+      action: "created",
+      actor,
+      summary: `Imported pre-plan for ${planFields.premisesName.trim()}`,
+      createdAt: now,
+    });
+
+    return prePlanId;
   },
 });

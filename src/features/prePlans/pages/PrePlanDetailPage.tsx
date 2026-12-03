@@ -392,7 +392,8 @@ export function PrePlanDetailPage() {
                     FIP &amp; Detection
                   </div>
                   <div className="text-sm font-bold leading-snug">
-                    {plan.isAlarmedPremises ? plan.fipLocation : "NOT ALARMED"}
+                    {plan.fipLocation.trim() ||
+                      (plan.isAlarmedPremises ? "-" : "NOT ALARMED")}
                   </div>
                   {activeAlarmTypes.length > 0 && (
                     <div className="flex flex-wrap gap-1 pt-0.5">

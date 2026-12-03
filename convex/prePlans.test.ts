@@ -2,7 +2,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import { openModules } from "./moduleFixtures.testing";
 
@@ -423,5 +423,41 @@ describe("prePlans access and CRUD", () => {
     await asOfficer.mutation(api.prePlans.remove, { id: planId });
     expect(await asMember.query(api.prePlans.get, { id: planId })).toBeNull();
     expect(await asMember.query(api.prePlans.getAudit, { prePlanId: planId })).toEqual([]);
+  });
+
+  it("imports pre-plan with supplementary pages and no map via internal mutation", async () => {
+    const { t, asMember, ids } = await setup();
+
+    const uploadUrl = await t.mutation(internal.prePlans.generateInternalUploadUrl, {});
+    expect(typeof uploadUrl).toBe("string");
+
+    const importedId = await t.mutation(internal.prePlans.importPrePlanInternal, {
+      ...buildSampleInput({
+        premisesName: "Sample Imported Hall",
+        isAlarmedPremises: false,
+        fipLocation: "Main Entrance",
+        firePanelPhotos: [{ storageId: ids.storageA, caption: "Panel" }],
+        streetViewPhotos: [{ storageId: ids.storageB }],
+      }),
+      actorUserId: ids.lieutenant,
+      pages: [
+        {
+          title: "EVACUATION DIAGRAM",
+          layout: "single",
+          items: [{ id: "img-1", storageId: ids.storagePage, caption: "Ground Floor" }],
+        },
+      ],
+    });
+
+    const detail = await asMember.query(api.prePlans.get, { id: importedId });
+    expect(detail?.premisesName).toBe("Sample Imported Hall");
+    expect(detail?.fipLocation).toBe("Main Entrance");
+    expect(detail?.map).toBeNull();
+    expect(detail?.pages).toHaveLength(1);
+    expect(detail?.pages[0].title).toBe("EVACUATION DIAGRAM");
+    expect(detail?.pages[0].order).toBe(0);
+
+    const audit = await asMember.query(api.prePlans.getAudit, { prePlanId: importedId });
+    expect(audit[0]?.summary).toBe("Imported pre-plan for Sample Imported Hall");
   });
 });

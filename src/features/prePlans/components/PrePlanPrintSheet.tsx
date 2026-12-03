@@ -343,7 +343,8 @@ function Page1Body({ plan }: { plan: PrePlanDetail }) {
               FIP LOCATION
             </div>
             <div className="bg-white border-r border-black flex items-center justify-center font-bold uppercase text-[11pt] px-[3mm] py-[1.5mm] text-center leading-tight">
-              {plan.isAlarmedPremises ? plan.fipLocation : "NOT AN ALARMED PREMISES"}
+              {plan.fipLocation.trim() ||
+                (plan.isAlarmedPremises ? "-" : "NOT AN ALARMED PREMISES")}
             </div>
             <div className="bg-[#FFFF99] px-[2mm] py-[1mm] flex flex-col justify-center gap-[0.6mm]">
               <AlarmCheckbox label="Smoke" checked={plan.alarmTypes.smoke} />
