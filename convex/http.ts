@@ -449,6 +449,7 @@ function parseSitePayload(raw: unknown) {
     if (typeof d.changedAt !== "number" || !Number.isFinite(d.changedAt)) return null;
     if (typeof d.canControl !== "boolean") return null;
     if (typeof d.supportsHold !== "boolean") return null;
+    if (d.supportsClose !== undefined && typeof d.supportsClose !== "boolean") return null;
     if (d.unlockedUntil !== undefined && (typeof d.unlockedUntil !== "number" || !Number.isFinite(d.unlockedUntil))) return null;
     doors.push({
       id: d.id,
@@ -458,6 +459,7 @@ function parseSitePayload(raw: unknown) {
       changedAt: d.changedAt,
       canControl: d.canControl,
       supportsHold: d.supportsHold,
+      ...(d.supportsClose === true ? { supportsClose: true } : {}),
       ...(d.unlockedUntil !== undefined ? { unlockedUntil: d.unlockedUntil } : {}),
     });
   }

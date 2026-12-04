@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ChevronDown,
+  DoorClosed,
   DoorOpen,
   LockOpen,
   Power,
@@ -58,6 +59,7 @@ type Sheet =
   | { kind: "area"; area: Area; action: "arm" | "disarm" }
   | { kind: "unlock"; door: Door }
   | { kind: "roller"; door: Door }
+  | { kind: "rollerClose"; door: Door }
   | { kind: "keepUnlocked"; door: Door };
 
 interface StationViewProps {
@@ -147,6 +149,18 @@ export function StationView({ site, events, now, progress, run, showName, showNa
         },
       ],
       "Opening",
+    );
+
+  const closeRoller = (door: Door) =>
+    run(
+      progressKey(site.id, door.id),
+      [
+        {
+          params: { siteId: site.id, targetKind: "roller", targetId: door.id, action: "close_roller" },
+          workingText: "Closing…",
+        },
+      ],
+      "Closing",
     );
 
   /** After a completed hold: straight through, unless the station is armed. */
@@ -325,6 +339,7 @@ export function StationView({ site, events, now, progress, run, showName, showNa
           disarm: (area) => void areaCommand(area, "disarm"),
           unlock: (door, disarmFirst) => void unlock(door, disarmFirst),
           roller: (door, armed) => void openRoller(door, armed),
+          rollerClose: (door) => void closeRoller(door),
           keepUnlocked: (door) => void doorCommand(door, "unlock", "Kept unlocked", "Unlocking…"),
         }}
       </StationSheet>
@@ -383,6 +398,7 @@ interface SheetHandlers {
   disarm: (area: Area) => void;
   unlock: (door: Door, disarmFirst?: Area) => void;
   roller: (door: Door, armed: boolean) => void;
+  rollerClose: (door: Door) => void;
   keepUnlocked: (door: Door) => void;
 }
 
@@ -455,7 +471,7 @@ function StationSheet({
     title = `Open ${door.name}?`;
     body = (
       <>
-        <p>Make sure the doorway is clear. It can't be closed from BRAVO.</p>
+        <p>Make sure the doorway is clear.{door.supportsClose ? "" : " It can't be closed from BRAVO."}</p>
         {armed && <SheetWarning>The station is armed. It will be disarmed first.</SheetWarning>}
       </>
     );
@@ -466,6 +482,11 @@ function StationSheet({
         onSelect: () => on.roller(door, armed),
       },
     ];
+  } else if (current.kind === "rollerClose") {
+    const { door } = current;
+    title = "Close the roller door?";
+    body = <p>Make sure the doorway is clear. {door.name} closes straight away.</p>;
+    actions = [{ label: "Close", icon: <DoorClosed className="size-4" />, onSelect: () => on.rollerClose(door) }];
   } else {
     const { door } = current;
     title = `Keep ${door.name} unlocked?`;

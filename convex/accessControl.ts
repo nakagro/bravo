@@ -209,6 +209,8 @@ function actionLabel(action: string, targetName: string): string {
       return `${targetName} opened`;
     case "disarm_and_open_roller":
       return `Disarmed and opened ${targetName}`;
+    case "close_roller":
+      return `${targetName} closed`;
     default:
       return `${targetName}: ${action}`;
   }
@@ -239,6 +241,7 @@ async function applySiteSnapshot(
       changedAt: number;
       canControl: boolean;
       supportsHold: boolean;
+      supportsClose?: boolean;
       unlockedUntil?: number;
     }>;
   },
@@ -555,7 +558,11 @@ export const requestCommand = mutation({
       }
       targetName = door.name;
     } else {
-      if (args.action !== "open_roller" && args.action !== "disarm_and_open_roller") {
+      if (
+        args.action !== "open_roller" &&
+        args.action !== "disarm_and_open_roller" &&
+        args.action !== "close_roller"
+      ) {
         throw new Error(`Action "${args.action}" is not valid for a roller door`);
       }
       const roller = site.doors.find((d) => d.id === args.targetId && d.kind === "roller");
@@ -563,10 +570,15 @@ export const requestCommand = mutation({
       if (!effectiveCanControl(roller.canControl, controls.doorControls, roller.id)) {
         throw new Error(`${roller.name} is view-only`);
       }
-      if (roller.status === "open" || roller.status === "heldOpen") {
-        throw new Error(
-          `${roller.name} is already open. Remote close is disabled without line of sight.`,
-        );
+      if (args.action === "close_roller") {
+        if (roller.supportsClose !== true) {
+          throw new Error(`${roller.name} can't be closed from BRAVO`);
+        }
+        if (roller.status === "secured") {
+          throw new Error(`${roller.name} is already closed`);
+        }
+      } else if (roller.status === "open" || roller.status === "heldOpen") {
+        throw new Error(`${roller.name} is already open`);
       }
       const anyArmed = site.areas.some((a) => a.status === "armed");
       if (args.action === "open_roller" && anyArmed) {

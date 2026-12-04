@@ -32,6 +32,7 @@ function satellitePayload(
     areaStatus?: "armed" | "disarmed";
     rollerStatus?: "secured" | "open";
     rollerCanControl?: boolean;
+    rollerSupportsClose?: boolean;
   } = {},
 ) {
   return {
@@ -68,6 +69,7 @@ function satellitePayload(
         changedAt: now - 60_000,
         canControl: overrides.rollerCanControl ?? true,
         supportsHold: false,
+        ...(overrides.rollerSupportsClose !== undefined ? { supportsClose: overrides.rollerSupportsClose } : {}),
       },
     ],
   };
@@ -249,6 +251,82 @@ describe("accessControl RBAC and bridge contract", () => {
     expect(after.sites[0].doors[1].status).toBe("open");
     expect(after.recentCommands[0].status).toBe("succeeded");
     expect(after.events.some((e) => e.source === "bravo" && e.who === "Jordan Lee")).toBe(true);
+  });
+
+  it("accepts supportsClose on pushed doors and allows close_roller only when it is true", async () => {
+    const { t, ids } = await setup();
+    const asLt = t.withIdentity({ subject: ids.lt });
+    const push = (o: Parameters<typeof satellitePayload>[1]) =>
+      bridgePost(t, "/api/access/state", { site: satellitePayload(Date.now(), o) }, { site: "satellite", token: SAT_TOKEN });
+    const close = () =>
+      asLt.mutation(api.accessControl.requestCommand, {
+        siteId: "satellite",
+        targetKind: "roller",
+        targetId: "sat-roller-1",
+        action: "close_roller",
+      });
+
+    // Old bridge: no supportsClose field at all.
+    expect((await push({ areaStatus: "disarmed", rollerStatus: "open" })).status).toBe(200);
+    await enableControls(t, ids.admin);
+    let dash = await asLt.query(api.accessControl.getDashboard, {});
+    expect(dash.sites[0].doors[1].supportsClose).toBeUndefined();
+    await expect(close()).rejects.toThrow(/can't be closed/i);
+
+    // A non-boolean supportsClose is a malformed payload.
+    const bad = satellitePayload(Date.now()) as { doors: Array<Record<string, unknown>> };
+    bad.doors[1].supportsClose = "yes";
+    expect((await bridgePost(t, "/api/access/state", { site: bad }, { site: "satellite", token: SAT_TOKEN })).status).toBe(400);
+
+    // Explicit false behaves like omitted.
+    await push({ areaStatus: "disarmed", rollerStatus: "open", rollerSupportsClose: false });
+    await expect(close()).rejects.toThrow(/can't be closed/i);
+
+    // Already closed is refused even with a close relay.
+    await push({ areaStatus: "disarmed", rollerStatus: "secured", rollerSupportsClose: true });
+    await expect(close()).rejects.toThrow(/already closed/i);
+
+    // Kill switch blocks close like any other write.
+    await push({ areaStatus: "disarmed", rollerStatus: "open", rollerSupportsClose: true });
+    vi.stubEnv("ACCESS_CONTROL_WRITES_DISABLED", "true");
+    const refused = await close();
+    const refusedCmd = await t.run(async (ctx) => ctx.db.get(refused.commandId as never));
+    expect((refusedCmd as { status: string } | null)?.status).toBe("failed");
+    expect((await (await bridgePost(t, "/api/access/claim", {}, { site: "satellite", token: SAT_TOKEN })).json()).command).toBeNull();
+    vi.stubEnv("ACCESS_CONTROL_WRITES_DISABLED", "");
+    vi.advanceTimersByTime(4_000);
+
+    // Open roller with a close relay: queued, stored and claimable, armed or not.
+    await push({ areaStatus: "armed", rollerStatus: "open", rollerSupportsClose: true });
+    dash = await asLt.query(api.accessControl.getDashboard, {});
+    expect(dash.sites[0].doors[1].supportsClose).toBe(true);
+    const queued = await close();
+    expect(queued.expiresAt).toBe(Date.now() + 15_000);
+    const claim = await bridgePost(t, "/api/access/claim", {}, { site: "satellite", token: SAT_TOKEN });
+    const body = await claim.json();
+    expect(body.command.action).toBe("close_roller");
+    expect(body.command.targetKind).toBe("roller");
+
+    // Firefighters still can't close.
+    const asFf = t.withIdentity({ subject: ids.ff });
+    await expect(
+      asFf.mutation(api.accessControl.requestCommand, {
+        siteId: "satellite",
+        targetKind: "roller",
+        targetId: "sat-roller-1",
+        action: "close_roller",
+      }),
+    ).rejects.toThrow();
+
+    // close_roller is not valid for a plain door.
+    await expect(
+      asLt.mutation(api.accessControl.requestCommand, {
+        siteId: "satellite",
+        targetKind: "door",
+        targetId: "sat-front",
+        action: "close_roller",
+      }),
+    ).rejects.toThrow(/not valid for a door/i);
   });
 
   it("enforces safety guards: read-only, stale site, armed interlock, roller already open, and 15s TTL", async () => {

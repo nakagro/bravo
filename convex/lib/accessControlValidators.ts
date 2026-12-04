@@ -51,6 +51,8 @@ export const accessDoorValidator = v.object({
   changedAt: v.number(),
   canControl: v.boolean(),
   supportsHold: v.boolean(),
+  // Rollers only: true when the bridge has a close relay. Older bridges omit it.
+  supportsClose: v.optional(v.boolean()),
   unlockedUntil: v.optional(v.number()),
 });
 
@@ -91,6 +93,7 @@ export const commandActionValidator = v.union(
   v.literal("lock"),
   v.literal("open_roller"),
   v.literal("disarm_and_open_roller"),
+  v.literal("close_roller"),
 );
 
 export const commandStatusValidator = v.union(

@@ -1,5 +1,9 @@
 # Changelog
 
+## [2026.12.05]
+
+- Access Control: A roller door with a remote close can now be closed from BRAVO.
+
 ## [2026.12.04]
 
 - Pre-Plans: A new Pre-Plans module keeps each site's pre-plan, tactical map and printable A3 pack in BRAVO.

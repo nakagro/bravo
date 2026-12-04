@@ -25,21 +25,21 @@ interface DoorTileProps {
   progress?: Progress;
   onUnlock: () => void;
   /** Roller open, Keep unlocked, or a confirmation for a tap that can't be a hold. */
-  onConfirm: (kind: "unlock" | "roller" | "keepUnlocked") => void;
+  onConfirm: (kind: "unlock" | "roller" | "rollerClose" | "keepUnlocked") => void;
   onLock: () => void;
 }
 
 /**
  * One door the member can act on. A door unlocks with a press and hold; a
- * roller opens from a confirmation, because it stays open and can't be closed
- * from here. Progress and the result replace the button for a few seconds.
+ * roller opens from a confirmation, and closes from one too when the bridge
+ * has a close relay for it. Progress and the result replace the button for a few seconds.
  */
 export function DoorTile({ door, now, available, progress, onUnlock, onConfirm, onLock }: DoorTileProps) {
   const info = DOOR_LABEL[door.status];
   const Icon = DOOR_ICON[door.status];
   const isRoller = door.kind === "roller";
   const keptUnlocked = door.status === "unlocked" && !door.unlockedUntil;
-  const rollerOpen = isRoller && (door.status === "open" || door.status === "heldOpen");
+  const rollerOpen = isRoller && door.status !== "secured" && door.status !== "offline";
 
   return (
     <div className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-border bg-card p-3">
@@ -56,7 +56,12 @@ export function DoorTile({ door, now, available, progress, onUnlock, onConfirm, 
 
       {progress ? (
         <ProgressLine progress={progress} />
-      ) : !available ? null : rollerOpen ? (
+      ) : !available ? null : rollerOpen && door.supportsClose ? (
+        <Button variant="outline" className="h-11 w-full touch-manipulation" onClick={() => onConfirm("rollerClose")}>
+          <DoorClosed className="size-4" />
+          Close
+        </Button>
+      ) : rollerOpen ? (
         <p className="py-2.5 text-center text-xs text-muted-foreground">Close it on site</p>
       ) : isRoller ? (
         <Button variant="outline" className="h-11 w-full touch-manipulation" onClick={() => onConfirm("roller")}>
