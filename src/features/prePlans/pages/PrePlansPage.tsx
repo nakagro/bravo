@@ -1,14 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "convex/react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  AlertTriangle,
   ChevronDown,
   ChevronUp,
-  FileText,
   Filter as FilterIcon,
   KeyRound,
-  Map as MapIcon,
   MapPinned,
   Pencil,
   Plus,
@@ -44,23 +41,24 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { formatMonthYear } from "@/lib/dateFormat";
 import {
-  getReviewState,
-  PRE_PLAN_STATUS_META,
-} from "../constants";
+  statusToneClasses,
+  statusToneDotClasses,
+  statusToneTextClasses,
+  type StatusTone,
+} from "@/lib/statusTone";
+import { cn } from "@/lib/utils";
+import { getReviewState, PRE_PLAN_STATUS_META } from "../constants";
 import type { PrePlanStatus, PrePlanSummary } from "../types";
+import { getReviewNotice, toDisplayCase, type ReviewNotice } from "../utils/display";
 
 type StatusFilter = "all" | PrePlanStatus;
 type ReviewFilter = "all" | "overdue" | "due_soon";
-type SortField = "premisesName" | "mapRef" | "reviewDate";
+type SortField = "premisesName" | "reviewDate";
 type SortDirection = "asc" | "desc";
 
 const VIEW_MODE_KEY = "prePlans-viewMode";
-
-function hasRealAlarm(alarmNumber?: string): boolean {
-  const trimmed = alarmNumber?.trim();
-  return Boolean(trimmed && trimmed.toUpperCase() !== "N/A");
-}
 
 export function PrePlansPage() {
   const navigate = useNavigate();
@@ -178,8 +176,6 @@ export function PrePlansPage() {
       let cmp = 0;
       if (sortConfig.field === "premisesName") {
         cmp = a.premisesName.localeCompare(b.premisesName);
-      } else if (sortConfig.field === "mapRef") {
-        cmp = (a.mapRef ?? "").localeCompare(b.mapRef ?? "");
       } else if (sortConfig.field === "reviewDate") {
         const av = a.reviewDate ?? Number.MAX_SAFE_INTEGER;
         const bv = b.reviewDate ?? Number.MAX_SAFE_INTEGER;
@@ -227,7 +223,7 @@ export function PrePlansPage() {
           <InventorySearch
             value={search}
             onChange={setSearch}
-            placeholder="Search premises, address, Map Ref, alarm #..."
+            placeholder="Search pre-plans"
             debounceMs={150}
           />
           <Button
@@ -263,39 +259,26 @@ export function PrePlansPage() {
           )}
         </div>
 
-        {/* Slim review-attention quick filter strip (only when items need attention) */}
+        {/* Review quick filters (only when something needs attention) */}
         {(counts.overdue > 0 || counts.dueSoon > 0) && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             {counts.overdue > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  setReviewFilter(reviewFilter === "overdue" ? "all" : "overdue")
-                }
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium transition-colors ${
-                  reviewFilter === "overdue"
-                    ? "border-red-500 bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300"
-                    : "border-border bg-card text-muted-foreground hover:text-foreground"
-                }`}
+              <ReviewFilterPill
+                tone="danger"
+                active={reviewFilter === "overdue"}
+                onClick={() => setReviewFilter(reviewFilter === "overdue" ? "all" : "overdue")}
               >
-                <AlertTriangle className="h-3.5 w-3.5 text-red-600 dark:text-red-400" />
-                {counts.overdue} overdue review
-              </button>
+                {counts.overdue} overdue for review
+              </ReviewFilterPill>
             )}
             {counts.dueSoon > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  setReviewFilter(reviewFilter === "due_soon" ? "all" : "due_soon")
-                }
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium transition-colors ${
-                  reviewFilter === "due_soon"
-                    ? "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
-                    : "border-border bg-card text-muted-foreground hover:text-foreground"
-                }`}
+              <ReviewFilterPill
+                tone="warning"
+                active={reviewFilter === "due_soon"}
+                onClick={() => setReviewFilter(reviewFilter === "due_soon" ? "all" : "due_soon")}
               >
-                {counts.dueSoon} due within 30d
-              </button>
+                {counts.dueSoon} due soon
+              </ReviewFilterPill>
             )}
           </div>
         )}
@@ -400,72 +383,57 @@ export function PrePlansPage() {
         />
       ) : viewMode === "cards" ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filteredPlans.map((plan) => {
-            const review = getReviewState(plan.reviewDate, nowMs);
-            const statusMeta = PRE_PLAN_STATUS_META[plan.status];
-            const peg = plan.linkedKeyPeg || plan.keyPegLabel;
-            const showAlarm = hasRealAlarm(plan.alarmNumber);
-            return (
-              <Card
-                key={plan._id}
-                className="cursor-pointer hover:border-primary/40 transition-colors"
-                onClick={() => navigate(`/pre-plans/${plan._id}`)}
-              >
-                <CardContent className="p-3.5 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-sm leading-snug">
-                        {plan.premisesName}
-                      </div>
-                      <div className="text-xs text-muted-foreground mt-0.5">
-                        {plan.address}
-                      </div>
-                    </div>
-                    {plan.mapRef && (
-                      <Badge variant="outline" className="font-mono shrink-0 whitespace-nowrap">
-                        {plan.mapRef}
-                      </Badge>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {plan.status !== "active" && (
-                      <Badge tone={statusMeta.tone} className="whitespace-nowrap">
-                        {statusMeta.label}
-                      </Badge>
-                    )}
-                    <Badge tone={review.tone} className="whitespace-nowrap">
-                      {review.label}
-                    </Badge>
-                    {plan.hasKeys && (
-                      <Badge className="bg-red-600 text-white border-transparent whitespace-nowrap">
-                        <KeyRound className="h-3 w-3 mr-1" />
-                        Keys{peg ? ` · ${peg}` : ""}
-                      </Badge>
-                    )}
-                    {showAlarm && (
-                      <Badge
-                        variant="outline"
-                        className="text-red-700 dark:text-red-400 whitespace-nowrap"
-                      >
-                        {plan.alarmNumber}
-                      </Badge>
-                    )}
-                    {plan.hasMap && (
-                      <Badge variant="secondary" className="gap-1 whitespace-nowrap">
-                        <MapIcon className="h-3 w-3" />
-                        Map
-                      </Badge>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
+          {filteredPlans.map((plan) => (
+            <Card
+              key={plan._id}
+              className="h-full cursor-pointer hover:border-primary/40 transition-colors"
+              onClick={() => navigate(`/pre-plans/${plan._id}`)}
+            >
+              <CardContent className="flex h-full items-start gap-3 p-4">
+                <div className="min-w-0 flex-1">
+                  <PlanIdentity plan={plan} />
+                  <ReviewLine notice={getReviewNotice(plan.reviewDate, nowMs)} className="mt-2" />
+                </div>
+                <KeysMark hasKeys={plan.hasKeys} className="mt-0.5" />
+              </CardContent>
+            </Card>
+          ))}
         </div>
       ) : (
-        <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
+        <>
+          {/* Phones: compact rows instead of a squeezed table */}
+          <Card className="overflow-hidden md:hidden">
+            <ul className="divide-y divide-border">
+              {filteredPlans.map((plan) => {
+                const notice = getReviewNotice(plan.reviewDate, nowMs);
+                return (
+                  <li key={plan._id}>
+                    <Link
+                      to={`/pre-plans/${plan._id}`}
+                      className="flex min-h-14 items-center gap-3 px-4 py-2.5 hover:bg-muted/50 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-semibold">{plan.premisesName}</div>
+                        <div className="truncate text-sm text-muted-foreground">
+                          {toDisplayCase(plan.address)}
+                        </div>
+                      </div>
+                      <KeysMark hasKeys={plan.hasKeys} />
+                      {notice && (
+                        <span
+                          className={`size-2 shrink-0 rounded-full ${statusToneDotClasses[notice.tone]}`}
+                          aria-label={notice.short}
+                          title={notice.short}
+                        />
+                      )}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
+
+          <Card className="hidden overflow-hidden md:block">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -476,34 +444,24 @@ export function PrePlansPage() {
                     direction={sortConfig.direction}
                     onSort={handleSort}
                   />
-                  <SortableTableHeader
-                    field="mapRef"
-                    label="Map Ref"
-                    currentField={sortConfig.field}
-                    direction={sortConfig.direction}
-                    onSort={handleSort}
-                    className="w-28"
-                  />
-                  <TableHead className="w-32">Alarm / Keys</TableHead>
-                  <TableHead className="w-40">Type</TableHead>
-                  <TableHead className="w-24">Pack</TableHead>
+                  <TableHead className="w-64">Type</TableHead>
+                  <TableHead className="w-16">Keys</TableHead>
                   <SortableTableHeader
                     field="reviewDate"
                     label="Review"
                     currentField={sortConfig.field}
                     direction={sortConfig.direction}
                     onSort={handleSort}
-                    className="w-36"
+                    className="w-48"
                   />
-                  <TableHead className="w-24 text-right">Actions</TableHead>
+                  <TableHead className="w-24">
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredPlans.map((plan) => {
-                  const review = getReviewState(plan.reviewDate, nowMs);
-                  const statusMeta = PRE_PLAN_STATUS_META[plan.status];
-                  const peg = plan.linkedKeyPeg || plan.keyPegLabel || "";
-                  const alarmPresent = hasRealAlarm(plan.alarmNumber);
+                  const notice = getReviewNotice(plan.reviewDate, nowMs);
                   return (
                     <TableRow
                       key={plan._id}
@@ -511,76 +469,24 @@ export function PrePlansPage() {
                       onClick={() => navigate(`/pre-plans/${plan._id}`)}
                     >
                       <TableCell>
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-sm">{plan.premisesName}</span>
-                          {plan.status !== "active" && (
-                            <Badge tone={statusMeta.tone} className="text-[10px] whitespace-nowrap">
-                              {statusMeta.label}
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="text-xs text-muted-foreground">{plan.address}</div>
+                        <PlanIdentity plan={plan} />
+                      </TableCell>
+                      <TableCell className="text-sm text-muted-foreground">
+                        {toDisplayCase(plan.businessType) || "-"}
                       </TableCell>
                       <TableCell>
-                        {plan.mapRef ? (
-                          <Badge variant="outline" className="font-mono whitespace-nowrap">
-                            {plan.mapRef}
-                          </Badge>
+                        <KeysMark hasKeys={plan.hasKeys} />
+                      </TableCell>
+                      <TableCell>
+                        {notice ? (
+                          <ReviewLine notice={notice} />
                         ) : (
-                          <span className="text-xs text-muted-foreground">-</span>
+                          <span className="text-sm text-muted-foreground">
+                            {plan.reviewDate ? `Next ${formatMonthYear(plan.reviewDate)}` : "-"}
+                          </span>
                         )}
                       </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col gap-1">
-                          <span
-                            className={
-                              alarmPresent
-                                ? "text-xs font-semibold text-red-700 dark:text-red-400"
-                                : "text-xs text-muted-foreground"
-                            }
-                          >
-                            {plan.alarmNumber || "N/A"}
-                          </span>
-                          {plan.hasKeys ? (
-                            <span className="inline-flex items-center gap-1 text-[11px]">
-                              <span className="inline-flex items-center justify-center rounded bg-red-600 px-1.5 font-bold text-white">
-                                Y
-                              </span>
-                              {peg}
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-muted-foreground">No keys</span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {plan.businessType || "-"}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap">
-                          {plan.hasMap && (
-                            <span
-                              className="inline-flex items-center gap-0.5 text-blue-600 dark:text-blue-400"
-                              title="Interactive tactical map enabled"
-                            >
-                              <MapIcon className="h-3.5 w-3.5" />
-                            </span>
-                          )}
-                          <span className="inline-flex items-center gap-0.5 tabular-nums">
-                            <FileText className="h-3.5 w-3.5" />
-                            {1 + (plan.hasMap ? 1 : 0) + plan.pageCount}p
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge tone={review.tone} className="whitespace-nowrap">
-                          {review.label}
-                        </Badge>
-                      </TableCell>
-                      <TableCell
-                        className="text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1">
                           <Button
                             asChild
@@ -589,7 +495,7 @@ export function PrePlansPage() {
                             className="h-8 w-8 p-0"
                             title="Print A3"
                           >
-                            <Link to={`/pre-plans/${plan._id}/print`}>
+                            <Link to={`/pre-plans/${plan._id}/print`} aria-label="Print A3">
                               <Printer className="h-4 w-4" />
                             </Link>
                           </Button>
@@ -601,7 +507,7 @@ export function PrePlansPage() {
                               className="h-8 w-8 p-0"
                               title="Edit pre-plan"
                             >
-                              <Link to={`/pre-plans/${plan._id}/edit`}>
+                              <Link to={`/pre-plans/${plan._id}/edit`} aria-label="Edit pre-plan">
                                 <Pencil className="h-4 w-4" />
                               </Link>
                             </Button>
@@ -613,9 +519,85 @@ export function PrePlansPage() {
                 })}
               </TableBody>
             </Table>
-          </div>
-        </Card>
+          </Card>
+        </>
       )}
     </div>
+  );
+}
+
+/** Name and address, plus a status badge only when the plan isn't active. */
+function PlanIdentity({ plan }: { plan: PrePlanSummary }) {
+  const statusMeta = PRE_PLAN_STATUS_META[plan.status];
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="font-semibold leading-snug">{plan.premisesName}</span>
+        {plan.status !== "active" && (
+          <Badge tone={statusMeta.tone} className="whitespace-nowrap">
+            {statusMeta.label}
+          </Badge>
+        )}
+      </div>
+      <div className="mt-0.5 text-sm text-muted-foreground">{toDisplayCase(plan.address)}</div>
+    </div>
+  );
+}
+
+/** "Review overdue" / "Review due in 12 days" with a tone dot. Renders nothing when in date. */
+function ReviewLine({ notice, className }: { notice: ReviewNotice | null; className?: string }) {
+  if (!notice) return null;
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-1.5 text-sm font-medium",
+        statusToneTextClasses[notice.tone],
+        className,
+      )}
+    >
+      <span className={cn("size-2 shrink-0 rounded-full", statusToneDotClasses[notice.tone])} />
+      {notice.short}
+    </div>
+  );
+}
+
+/** A quiet key icon when the brigade holds keys for the premises. */
+function KeysMark({ hasKeys, className }: { hasKeys: boolean; className?: string }) {
+  if (!hasKeys) return null;
+  return (
+    <KeyRound
+      className={cn("size-4 shrink-0 text-muted-foreground/70", className)}
+      aria-label="Keys held"
+      role="img"
+    />
+  );
+}
+
+function ReviewFilterPill({
+  tone,
+  active,
+  onClick,
+  children,
+}: {
+  tone: StatusTone;
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        "inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 font-medium transition-colors",
+        active
+          ? statusToneClasses[tone]
+          : "border-border bg-card text-muted-foreground hover:text-foreground",
+      )}
+    >
+      <span className={cn("size-2 rounded-full", statusToneDotClasses[tone])} />
+      {children}
+    </button>
   );
 }

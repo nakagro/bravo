@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
@@ -77,7 +78,7 @@ export function PrePlanPrintPage() {
       )}
 
       {/* Non-printing Toolbar */}
-      <div className="print:hidden rounded-lg border bg-card p-3 flex flex-wrap items-center justify-between gap-3">
+      <Card className="print:hidden flex flex-wrap items-center justify-between gap-3 p-3">
         <div className="flex items-center gap-2">
           <Button asChild variant="outline" size="sm" className="gap-1.5">
             <Link to={`/pre-plans/${plan._id}`}>
@@ -162,7 +163,7 @@ export function PrePlanPrintPage() {
             </Button>
           </div>
         </div>
-      </div>
+      </Card>
 
       {/* Screen Scaled Preview */}
       <div className="print:hidden">

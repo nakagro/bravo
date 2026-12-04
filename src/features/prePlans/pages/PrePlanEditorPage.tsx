@@ -16,6 +16,16 @@ import { toast } from "sonner";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { EmptyState } from "@/components/shared/EmptyState";
+import {
+  ContactsFields,
+  OccupancyFields,
+} from "../components/OccupancyContactsFields";
+import {
+  cleanContacts,
+  cleanOccupancy,
+  toEditableContacts,
+  toEditableOccupancy,
+} from "../utils/occupancyContacts";
 import { DatePicker } from "@/components/shared/DatePicker";
 import { MemberCombobox } from "@/components/shared/MemberCombobox";
 import {
@@ -38,15 +48,14 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { BRIGADE_NAME } from "@/lib/brigadeConfig";
 import { toastError } from "@/lib/errors";
+import { statusToneClasses } from "@/lib/statusTone";
 import { compressImage, validateImageFile } from "@/lib/imageCompression";
 import {
   BUSINESS_TYPE_PRESETS,
   createEmptyPrePlanForm,
   fromDateInputValue,
-  OCCUPANT_LABEL_PRESETS,
   SYNTHETIC_SAMPLE_PREPLAN,
   toDateInputValue,
 } from "../constants";
@@ -70,6 +79,38 @@ const ALL_SECTION_KEYS = [
   "review",
 ] as const;
 
+/** Hazard table columns, in the order the A3 print uses. */
+const HAZARD_FIELDS = [
+  {
+    key: "product",
+    label: "Product",
+    placeholder: "e.g. Chlorine",
+    phoneSpan: "col-span-2",
+    desktopSpan: "sm:col-span-4",
+  },
+  {
+    key: "quantity",
+    label: "Quantity",
+    placeholder: "e.g. 400 L",
+    phoneSpan: "col-span-1",
+    desktopSpan: "sm:col-span-2",
+  },
+  {
+    key: "hb76",
+    label: "UN / HB76 No.",
+    placeholder: "e.g. 1791",
+    phoneSpan: "col-span-1",
+    desktopSpan: "sm:col-span-2",
+  },
+  {
+    key: "location",
+    label: "Location",
+    placeholder: "e.g. Plant room",
+    phoneSpan: "col-span-2",
+    desktopSpan: "sm:col-span-3",
+  },
+] as const;
+
 export function PrePlanEditorPage() {
   const { prePlanId } = useParams<{ prePlanId: string }>();
   const isEditing = Boolean(prePlanId);
@@ -84,6 +125,7 @@ export function PrePlanEditorPage() {
 
   const createPlan = useMutation(api.prePlans.create);
   const updatePlan = useMutation(api.prePlans.update);
+  const saveMap = useMutation(api.prePlans.saveMap);
   const generateUploadUrl = useMutation(api.prePlans.generateUploadUrl);
   const searchAddress = useAction(api.prePlans.searchAddress);
 
@@ -97,7 +139,7 @@ export function PrePlanEditorPage() {
     isEditing ? ["identity"] : ["identity", "keys-access", "appliances"],
   );
 
-  // Geocoded initial coordinates when creating a new pre-plan
+  // Geocoded coordinates from Locate: seed the map of a new plan, or recentre an existing one on save
   const [initialCoords, setInitialCoords] = useState<{
     latitude: number;
     longitude: number;
@@ -145,9 +187,9 @@ export function PrePlanEditorPage() {
       fipLocation: existing.fipLocation,
       alarmTypes: existing.alarmTypes,
       services: existing.services,
-      occupancy: existing.occupancy,
+      occupancy: toEditableOccupancy(existing.occupancy),
       specialInfo: existing.specialInfo,
-      contacts: existing.contacts,
+      contacts: toEditableContacts(existing.contacts),
       hazards: existing.hazards,
       hazardsNote: existing.hazardsNote ?? "",
       waterSupply: existing.waterSupply,
@@ -186,9 +228,23 @@ export function PrePlanEditorPage() {
     }
   };
 
+  // Key details come only from the Key register: the peg and items follow the linked key.
+  const linkedKey = form.linkedKeyId
+    ? keysList?.find((k) => k._id === form.linkedKeyId)
+    : undefined;
+  const keyDetailsFrom = (key: { pegNumber: string; itemTypes: string[] }) => ({
+    keyPegLabel: key.pegNumber,
+    keyItemsSummary: key.itemTypes.slice(0, 4),
+  });
+
   const handleSelectLinkedKey = (val: string) => {
     if (val === NO_LINKED_KEY) {
-      setForm((prev) => ({ ...prev, linkedKeyId: undefined }));
+      setForm((prev) => ({
+        ...prev,
+        linkedKeyId: undefined,
+        keyPegLabel: "",
+        keyItemsSummary: [],
+      }));
       return;
     }
     const found = keysList?.find((k) => k._id === val);
@@ -196,8 +252,7 @@ export function PrePlanEditorPage() {
       ...prev,
       linkedKeyId: val as Id<"keys">,
       hasKeys: true,
-      keyPegLabel: found ? found.pegNumber : prev.keyPegLabel,
-      keyItemsSummary: found && found.itemTypes.length > 0 ? found.itemTypes.slice(0, 4) : prev.keyItemsSummary,
+      ...(found ? keyDetailsFrom(found) : {}),
     }));
   };
 
@@ -266,6 +321,15 @@ export function PrePlanEditorPage() {
       toast.error("Premises name and address are required");
       return;
     }
+    if (form.hasKeys && !form.linkedKeyId) {
+      toast.error(
+        "Pick the key from the Key register, or turn off Brigade holds keys",
+      );
+      setOpenSections((prev) =>
+        prev.includes("keys-access") ? prev : [...prev, "keys-access"],
+      );
+      return;
+    }
 
     setSaving(true);
     try {
@@ -280,16 +344,29 @@ export function PrePlanEditorPage() {
         responseCode: form.responseCode || undefined,
         status: form.status,
         circulated: form.circulated,
+        // No keys means no key details; with keys, the details are refreshed from the register.
         hasKeys: form.hasKeys,
-        linkedKeyId: form.linkedKeyId,
-        keyPegLabel: form.keyPegLabel || undefined,
-        keyItemsSummary: form.keyItemsSummary
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .slice(0, 6),
-        alarmNumber: form.alarmNumber || undefined,
+        linkedKeyId: form.hasKeys ? form.linkedKeyId : undefined,
+        keyPegLabel: form.hasKeys
+          ? (linkedKey?.pegNumber ?? form.keyPegLabel) || undefined
+          : undefined,
+        keyItemsSummary: form.hasKeys
+          ? (linkedKey
+              ? keyDetailsFrom(linkedKey).keyItemsSummary
+              : form.keyItemsSummary
+            )
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .slice(0, 6)
+          : [],
+        // Alarm details only exist for an alarmed premises.
+        alarmNumber: form.isAlarmedPremises
+          ? form.alarmNumber || undefined
+          : undefined,
         isAlarmedPremises: form.isAlarmedPremises,
-        aseNumber: form.aseNumber || undefined,
+        aseNumber: form.isAlarmedPremises
+          ? form.aseNumber || undefined
+          : undefined,
         accessCodeLabel: form.accessCodeLabel,
         doorCodes: form.doorCodes || undefined,
         appliances: form.appliances,
@@ -303,9 +380,9 @@ export function PrePlanEditorPage() {
           waterIsolation: form.services.waterIsolation,
           solarPvIsolation: form.services.solarPvIsolation?.trim() || undefined,
         },
-        occupancy: form.occupancy,
+        occupancy: cleanOccupancy(form.occupancy),
         specialInfo: form.specialInfo.filter((s) => s.text.trim().length > 0),
-        contacts: form.contacts,
+        contacts: cleanContacts(form.contacts),
         hazards: form.hazards.filter(
           (h) => h.product.trim() || h.location.trim() || h.hb76.trim(),
         ),
@@ -330,7 +407,45 @@ export function PrePlanEditorPage() {
 
       if (isEditing && prePlanId) {
         await updatePlan({ id: prePlanId as Id<"prePlans">, ...payload });
-        toast.success("Pre-plan saved");
+        const map = existing?.map;
+        if (initialCoords && map) {
+          // Locate picked a new spot: move the map there. The print snapshot showed the old
+          // view, so it is cleared until the map is saved again.
+          await saveMap({
+            prePlanId: prePlanId as Id<"prePlans">,
+            enabled: map.enabled,
+            includeInPrint: map.includeInPrint,
+            title: map.title,
+            latitude: initialCoords.latitude,
+            longitude: initialCoords.longitude,
+            zoom: map.zoom,
+            bearing: map.bearing,
+            baseLayer: map.baseLayer,
+            routeNotes: map.routeNotes,
+            annotations: map.annotations,
+            clearSnapshot: true,
+          });
+          toast.success("Pre-plan saved and map moved", {
+            description:
+              "Open the Map tab and save it to update the printed map.",
+          });
+        } else if (initialCoords) {
+          await saveMap({
+            prePlanId: prePlanId as Id<"prePlans">,
+            enabled: true,
+            includeInPrint: true,
+            title: "SITE TACTICAL MAP",
+            latitude: initialCoords.latitude,
+            longitude: initialCoords.longitude,
+            zoom: 17.5,
+            bearing: 0,
+            baseLayer: "hybrid",
+            annotations: [],
+          });
+          toast.success("Pre-plan saved and map added");
+        } else {
+          toast.success("Pre-plan saved");
+        }
         navigate(`/pre-plans/${prePlanId}`);
       } else {
         const createdId = await createPlan({
@@ -461,7 +576,7 @@ export function PrePlanEditorPage() {
         className="space-y-3"
       >
         {/* Premises Identity & Header */}
-        <AccordionItem value="identity" className="rounded-lg border bg-card px-4">
+        <AccordionItem value="identity" variant="card">
           <AccordionTrigger className="py-3.5 text-sm sm:text-base font-semibold hover:no-underline">
             <span>Premises Identity &amp; Header</span>
           </AccordionTrigger>
@@ -530,7 +645,11 @@ export function PrePlanEditorPage() {
                         }));
                         setInitialCoords({ latitude: s.latitude, longitude: s.longitude });
                         setAddrSuggestions([]);
-                        toast.success("Address and initial map coordinates set");
+                        toast.success(
+                          isEditing
+                            ? "Address set. The map moves here when you save."
+                            : "Address and starting map position set",
+                        );
                       }}
                       className="w-full text-left px-3 py-2.5 text-xs hover:bg-accent"
                     >
@@ -620,7 +739,7 @@ export function PrePlanEditorPage() {
         </AccordionItem>
 
         {/* Keys, Alarm & Access */}
-        <AccordionItem value="keys-access" className="rounded-lg border bg-card px-4">
+        <AccordionItem value="keys-access" variant="card">
           <AccordionTrigger className="py-3.5 text-sm sm:text-base font-semibold hover:no-underline">
             <span>
               Keys, Alarm &amp; Access
@@ -635,64 +754,70 @@ export function PrePlanEditorPage() {
               <div className="flex items-center justify-between rounded-md border px-3 py-2 min-h-11">
                 <div>
                   <Label htmlFor="pp-haskeys" className="text-sm font-medium">
-                    Brigade Holds Keys (Red Y / N Block)
+                    Brigade holds keys
                   </Label>
-                  <p className="text-xs text-muted-foreground">Displays red Y or N in header</p>
+                  <p className="text-xs text-muted-foreground">
+                    Prints a red Y or N in the header
+                  </p>
                 </div>
                 <Switch
                   id="pp-haskeys"
                   checked={form.hasKeys}
-                  onCheckedChange={(v) => setForm({ ...form, hasKeys: v })}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="pp-keylink">Link BRAVO Key Register Peg</Label>
-                <Combobox
-                  id="pp-keylink"
-                  options={keyOptions}
-                  value={form.linkedKeyId ?? null}
-                  onValueChange={(val) => handleSelectLinkedKey(val ?? NO_LINKED_KEY)}
-                  placeholder="Search key peg or site..."
-                  emptyText="No matching key peg found."
-                  clearable
-                  showClearButton
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="pp-peg">Key Peg Label (Header Line 1)</Label>
-                <Input
-                  id="pp-peg"
-                  className={fieldHeight}
-                  value={form.keyPegLabel}
-                  onChange={(e) => setForm({ ...form, keyPegLabel: e.target.value })}
-                  placeholder="e.g. WYDV #0024 or N/A"
-                />
-              </div>
-              <div className="md:col-span-2 space-y-1.5">
-                <Label htmlFor="pp-keyitems">Key Items (comma-separated, up to 3 lines)</Label>
-                <Input
-                  id="pp-keyitems"
-                  className={fieldHeight}
-                  value={form.keyItemsSummary.join(", ")}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      keyItemsSummary: e.target.value.split(",").map((s) => s.trim()),
-                    })
+                  onCheckedChange={(v) =>
+                    setForm((prev) =>
+                      v
+                        ? { ...prev, hasKeys: true }
+                        : {
+                            ...prev,
+                            hasKeys: false,
+                            linkedKeyId: undefined,
+                            keyPegLabel: "",
+                            keyItemsSummary: [],
+                          },
+                    )
                   }
-                  placeholder="e.g. KEY, FOB, SWIPE, TAR"
                 />
               </div>
+
+              {form.hasKeys && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="pp-keylink">Key from the Key register</Label>
+                  <Combobox
+                    id="pp-keylink"
+                    options={keyOptions}
+                    value={form.linkedKeyId ?? null}
+                    onValueChange={(val) =>
+                      handleSelectLinkedKey(val ?? NO_LINKED_KEY)
+                    }
+                    placeholder="Search key peg or site..."
+                    emptyText="No matching key peg found."
+                    clearable
+                    showClearButton
+                  />
+                  {linkedKey ? (
+                    <p className="text-xs text-muted-foreground">
+                      Prints as {linkedKey.pegNumber}
+                      {linkedKey.itemTypes.length > 0 &&
+                        ` · ${linkedKey.itemTypes.slice(0, 4).join(", ")}`}
+                      . Change the key details in the Key register.
+                    </p>
+                  ) : (
+                    <p
+                      className={`rounded-md px-3 py-2 text-xs ${statusToneClasses.warning}`}
+                    >
+                      Pick the matching key to save.
+                      {form.keyPegLabel &&
+                        ` This plan currently prints "${form.keyPegLabel}".`}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3 pt-1">
               <div className="flex items-center justify-between rounded-md border px-3 py-2 min-h-11">
                 <Label htmlFor="pp-alarmed" className="text-sm font-medium">
-                  Alarmed Premises
+                  Alarmed premises
                 </Label>
                 <Switch
                   id="pp-alarmed"
@@ -700,27 +825,34 @@ export function PrePlanEditorPage() {
                   onCheckedChange={(v) => setForm({ ...form, isAlarmedPremises: v })}
                 />
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="pp-alarmno">Alarm No</Label>
-                <Input
-                  id="pp-alarmno"
-                  className={fieldHeight}
-                  value={form.alarmNumber}
-                  onChange={(e) => setForm({ ...form, alarmNumber: e.target.value })}
-                  placeholder="e.g. WYDV0024 or N/A"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="pp-aseno">ASE No.</Label>
-                <Input
-                  id="pp-aseno"
-                  className={fieldHeight}
-                  value={form.aseNumber}
-                  onChange={(e) => setForm({ ...form, aseNumber: e.target.value })}
-                  placeholder="e.g. ASE_3024000071"
-                  disabled={!form.isAlarmedPremises}
-                />
-              </div>
+              {form.isAlarmedPremises && (
+                <>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pp-alarmno">Alarm No</Label>
+                    <Input
+                      id="pp-alarmno"
+                      className={fieldHeight}
+                      value={form.alarmNumber}
+                      onChange={(e) =>
+                        setForm({ ...form, alarmNumber: e.target.value })
+                      }
+                      placeholder="e.g. WYDV0024"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pp-aseno">ASE No.</Label>
+                    <Input
+                      id="pp-aseno"
+                      className={fieldHeight}
+                      value={form.aseNumber}
+                      onChange={(e) =>
+                        setForm({ ...form, aseNumber: e.target.value })
+                      }
+                      placeholder="e.g. ASE_3024000071"
+                    />
+                  </div>
+                </>
+              )}
               <div className="space-y-1.5">
                 <Label>Door / Key Safe Label</Label>
                 <div className="flex gap-1.5">
@@ -751,7 +883,7 @@ export function PrePlanEditorPage() {
         </AccordionItem>
 
         {/* Appliances & Escalation */}
-        <AccordionItem value="appliances" className="rounded-lg border bg-card px-4">
+        <AccordionItem value="appliances" variant="card">
           <AccordionTrigger className="py-3.5 text-sm sm:text-base font-semibold hover:no-underline">
             <span>Appliances &amp; Escalation</span>
           </AccordionTrigger>
@@ -839,7 +971,7 @@ export function PrePlanEditorPage() {
         </AccordionItem>
 
         {/* Business Type, FIP & Alarm Types */}
-        <AccordionItem value="business-fip" className="rounded-lg border bg-card px-4">
+        <AccordionItem value="business-fip" variant="card">
           <AccordionTrigger className="py-3.5 text-sm sm:text-base font-semibold hover:no-underline">
             <span>Type of Business, FIP &amp; Alarm Types</span>
           </AccordionTrigger>
@@ -904,7 +1036,7 @@ export function PrePlanEditorPage() {
         </AccordionItem>
 
         {/* Services & Water Supply */}
-        <AccordionItem value="services-water" className="rounded-lg border bg-card px-4">
+        <AccordionItem value="services-water" variant="card">
           <AccordionTrigger className="py-3.5 text-sm sm:text-base font-semibold hover:no-underline">
             <span>Services &amp; Water Supply</span>
           </AccordionTrigger>
@@ -1000,84 +1132,17 @@ export function PrePlanEditorPage() {
         </AccordionItem>
 
         {/* Occupancy, Special Info & Contacts */}
-        <AccordionItem value="occupancy-contacts" className="rounded-lg border bg-card px-4">
+        <AccordionItem value="occupancy-contacts" variant="card">
           <AccordionTrigger className="py-3.5 text-sm sm:text-base font-semibold hover:no-underline">
             <span>Occupancy, Special Info &amp; Contacts</span>
           </AccordionTrigger>
           <AccordionContent className="pt-1 space-y-5">
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Staff (BH)</Label>
-                <Input
-                  className={`text-sm ${fieldHeight}`}
-                  value={form.occupancy.staffBh}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      occupancy: { ...form.occupancy, staffBh: e.target.value },
-                    })
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Staff (AH)</Label>
-                <Input
-                  className={`text-sm ${fieldHeight}`}
-                  value={form.occupancy.staffAh}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      occupancy: { ...form.occupancy, staffAh: e.target.value },
-                    })
-                  }
-                />
-              </div>
-              <div className="col-span-2 md:col-span-1 space-y-1">
-                <Label className="text-xs">Occupant Label</Label>
-                <Input
-                  className={`text-sm ${fieldHeight}`}
-                  list="preplan-occ-labels"
-                  value={form.occupancy.occupantLabel}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      occupancy: { ...form.occupancy, occupantLabel: e.target.value },
-                    })
-                  }
-                />
-                <datalist id="preplan-occ-labels">
-                  {OCCUPANT_LABEL_PRESETS.map((lbl) => (
-                    <option key={lbl} value={lbl} />
-                  ))}
-                </datalist>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">{form.occupancy.occupantLabel || "Client"} (BH)</Label>
-                <Input
-                  className={`text-sm ${fieldHeight}`}
-                  value={form.occupancy.occupantsBh}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      occupancy: { ...form.occupancy, occupantsBh: e.target.value },
-                    })
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">{form.occupancy.occupantLabel || "Client"} (AH)</Label>
-                <Input
-                  className={`text-sm ${fieldHeight}`}
-                  value={form.occupancy.occupantsAh}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      occupancy: { ...form.occupancy, occupantsAh: e.target.value },
-                    })
-                  }
-                />
-              </div>
-            </div>
+            <OccupancyFields
+              value={form.occupancy}
+              onChange={(occupancy) =>
+                setForm((prev) => ({ ...prev, occupancy }))
+              }
+            />
 
             {/* Special Info */}
             <div className="space-y-2">
@@ -1147,55 +1212,17 @@ export function PrePlanEditorPage() {
             </div>
 
             {/* Contacts */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Business Hours</Label>
-                <Textarea
-                  rows={2}
-                  className="text-sm"
-                  value={form.contacts.businessHours}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      contacts: { ...form.contacts, businessHours: e.target.value },
-                    })
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">After Hours</Label>
-                <Textarea
-                  rows={2}
-                  className="text-sm"
-                  value={form.contacts.afterHours}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      contacts: { ...form.contacts, afterHours: e.target.value },
-                    })
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Security</Label>
-                <Textarea
-                  rows={2}
-                  className="text-sm"
-                  value={form.contacts.security}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      contacts: { ...form.contacts, security: e.target.value },
-                    })
-                  }
-                />
-              </div>
-            </div>
+            <ContactsFields
+              value={form.contacts}
+              onChange={(contacts) =>
+                setForm((prev) => ({ ...prev, contacts }))
+              }
+            />
           </AccordionContent>
         </AccordionItem>
 
         {/* Hazards */}
-        <AccordionItem value="hazards" className="rounded-lg border bg-card px-4">
+        <AccordionItem value="hazards" variant="card">
           <AccordionTrigger className="py-3.5 text-sm sm:text-base font-semibold hover:no-underline">
             <span>
               Hazards
@@ -1226,67 +1253,53 @@ export function PrePlanEditorPage() {
               </Button>
             </div>
 
+            {form.hazards.length > 0 && (
+              <div
+                className="hidden sm:grid sm:grid-cols-12 gap-2 text-xs font-medium text-muted-foreground"
+                aria-hidden
+              >
+                {HAZARD_FIELDS.map((field) => (
+                  <span key={field.key} className={field.desktopSpan}>
+                    {field.label}
+                  </span>
+                ))}
+              </div>
+            )}
+
             {form.hazards.map((row, idx) => (
               <div
                 key={idx}
-                className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center rounded-md border p-2.5 sm:border-0 sm:p-0"
+                className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end sm:items-center rounded-md border p-2.5 sm:border-0 sm:p-0"
               >
-                <Input
-                  className={`col-span-2 sm:col-span-4 text-xs ${fieldHeight}`}
-                  placeholder="Product"
-                  value={row.product}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setForm((prev) => ({
-                      ...prev,
-                      hazards: prev.hazards.map((h, i) =>
-                        i === idx ? { ...h, product: val } : h,
-                      ),
-                    }));
-                  }}
-                />
-                <Input
-                  className={`col-span-1 sm:col-span-2 text-xs ${fieldHeight}`}
-                  placeholder="Quantity"
-                  value={row.quantity}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setForm((prev) => ({
-                      ...prev,
-                      hazards: prev.hazards.map((h, i) =>
-                        i === idx ? { ...h, quantity: val } : h,
-                      ),
-                    }));
-                  }}
-                />
-                <Input
-                  className={`col-span-1 sm:col-span-2 text-xs ${fieldHeight}`}
-                  placeholder="HB76 #"
-                  value={row.hb76}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setForm((prev) => ({
-                      ...prev,
-                      hazards: prev.hazards.map((h, i) =>
-                        i === idx ? { ...h, hb76: val } : h,
-                      ),
-                    }));
-                  }}
-                />
-                <Input
-                  className={`col-span-2 sm:col-span-3 text-xs ${fieldHeight}`}
-                  placeholder="Location"
-                  value={row.location}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setForm((prev) => ({
-                      ...prev,
-                      hazards: prev.hazards.map((h, i) =>
-                        i === idx ? { ...h, location: val } : h,
-                      ),
-                    }));
-                  }}
-                />
+                {HAZARD_FIELDS.map((field) => (
+                  <div
+                    key={field.key}
+                    className={`space-y-1 ${field.phoneSpan} ${field.desktopSpan}`}
+                  >
+                    {/* Phones show each label on its card; desktop has the column headings above */}
+                    <Label
+                      htmlFor={`hazard-${idx}-${field.key}`}
+                      className="text-xs sm:sr-only"
+                    >
+                      {field.label}
+                    </Label>
+                    <Input
+                      id={`hazard-${idx}-${field.key}`}
+                      className={`text-xs ${fieldHeight}`}
+                      placeholder={field.placeholder}
+                      value={row[field.key]}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setForm((prev) => ({
+                          ...prev,
+                          hazards: prev.hazards.map((h, i) =>
+                            i === idx ? { ...h, [field.key]: val } : h,
+                          ),
+                        }));
+                      }}
+                    />
+                  </div>
+                ))}
                 <button
                   type="button"
                   onClick={() =>
@@ -1304,7 +1317,9 @@ export function PrePlanEditorPage() {
             ))}
 
             <div className="space-y-1 pt-1">
-              <Label className="text-xs">Hazards Footer Note (Red bold on print)</Label>
+              <Label className="text-xs">
+                Footer note (prints in red bold under the table)
+              </Label>
               <Input
                 className={`text-sm ${fieldHeight}`}
                 value={form.hazardsNote}
@@ -1316,7 +1331,7 @@ export function PrePlanEditorPage() {
         </AccordionItem>
 
         {/* Page 1 Photos */}
-        <AccordionItem value="photos" className="rounded-lg border bg-card px-4">
+        <AccordionItem value="photos" variant="card">
           <AccordionTrigger className="py-3.5 text-sm sm:text-base font-semibold hover:no-underline">
             <span>
               Page 1 Photos (Fire Panel &amp; Street View)
@@ -1495,7 +1510,7 @@ export function PrePlanEditorPage() {
         </AccordionItem>
 
         {/* Review Stamp */}
-        <AccordionItem value="review" className="rounded-lg border bg-card px-4">
+        <AccordionItem value="review" variant="card">
           <AccordionTrigger className="py-3.5 text-sm sm:text-base font-semibold hover:no-underline">
             <span>Review Stamp</span>
           </AccordionTrigger>

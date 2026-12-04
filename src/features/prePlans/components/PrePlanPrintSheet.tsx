@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import {
   formatPrePlanDate,
   TACTICAL_LINE_META,
@@ -7,6 +8,7 @@ import {
 import { collectUsedLegendItems } from "../map/mapStyles";
 import type { PrePlanDetail, PrePlanPageData } from "../types";
 import { CfaLogo, TacticalMarkerSymbol } from "./CfaLogo";
+import { contactPeople, formatContactLines, occupantTypes } from "../utils/occupancyContacts";
 
 export interface PrePlanPrintSheetProps {
   plan: PrePlanDetail;
@@ -262,6 +264,10 @@ function Page1Body({ plan }: { plan: PrePlanDetail }) {
   ];
 
   const specialItems = plan.specialInfo;
+  const occupancyRows = [
+    { label: "Staff", bh: plan.occupancy.staffBh, ah: plan.occupancy.staffAh },
+    ...occupantTypes(plan.occupancy),
+  ];
 
   return (
     <div
@@ -388,28 +394,21 @@ function Page1Body({ plan }: { plan: PrePlanDetail }) {
               OCCUPANCY
             </div>
             <div className="bg-white grid" style={{ gridTemplateColumns: "22% 28% 22% 28%" }}>
-              <div className="border-r border-b border-black px-[1.5mm] py-[0.5mm] font-bold">
-                Staff (BH)
-              </div>
-              <div className="border-r border-b border-black px-[1.5mm] py-[0.5mm]">
-                {plan.occupancy.staffBh}
-              </div>
-              <div className="border-r border-b border-black px-[1.5mm] py-[0.5mm] font-bold">
-                Staff (AH)
-              </div>
-              <div className="border-b border-black px-[1.5mm] py-[0.5mm]">
-                {plan.occupancy.staffAh}
-              </div>
-              <div className="border-r border-black px-[1.5mm] py-[0.5mm] font-bold truncate">
-                {plan.occupancy.occupantLabel || "Client"} (BH)
-              </div>
-              <div className="border-r border-black px-[1.5mm] py-[0.5mm]">
-                {plan.occupancy.occupantsBh}
-              </div>
-              <div className="border-r border-black px-[1.5mm] py-[0.5mm] font-bold truncate">
-                {plan.occupancy.occupantLabel || "Client"} (AH)
-              </div>
-              <div className="px-[1.5mm] py-[0.5mm]">{plan.occupancy.occupantsAh}</div>
+              {occupancyRows.map((row, idx) => {
+                const rowBorder = idx < occupancyRows.length - 1 ? "border-b" : "";
+                return (
+                  <Fragment key={idx}>
+                    <div className={`border-r ${rowBorder} border-black px-[1.5mm] py-[0.5mm] font-bold truncate`}>
+                      {row.label} (BH)
+                    </div>
+                    <div className={`border-r ${rowBorder} border-black px-[1.5mm] py-[0.5mm]`}>{row.bh}</div>
+                    <div className={`border-r ${rowBorder} border-black px-[1.5mm] py-[0.5mm] font-bold truncate`}>
+                      {row.label} (AH)
+                    </div>
+                    <div className={`${rowBorder} border-black px-[1.5mm] py-[0.5mm]`}>{row.ah}</div>
+                  </Fragment>
+                );
+              })}
             </div>
           </div>
 
@@ -444,15 +443,21 @@ function Page1Body({ plan }: { plan: PrePlanDetail }) {
             <div className="bg-white px-[2mm] py-[1mm] space-y-[0.5mm] leading-[1.2]">
               <div className="grid" style={{ gridTemplateColumns: "38% 62%" }}>
                 <span className="font-bold">Business Hours:</span>
-                <span className="font-bold whitespace-pre-line">{plan.contacts.businessHours}</span>
+                <span className="font-bold whitespace-pre-line">
+                  {formatContactLines(contactPeople(plan.contacts, "businessHours"))}
+                </span>
               </div>
               <div className="grid" style={{ gridTemplateColumns: "38% 62%" }}>
                 <span className="font-bold">After Hours:</span>
-                <span className="font-bold whitespace-pre-line">{plan.contacts.afterHours}</span>
+                <span className="font-bold whitespace-pre-line">
+                  {formatContactLines(contactPeople(plan.contacts, "afterHours"))}
+                </span>
               </div>
               <div className="grid" style={{ gridTemplateColumns: "38% 62%" }}>
                 <span className="font-bold">Security:</span>
-                <span className="font-bold whitespace-pre-line">{plan.contacts.security}</span>
+                <span className="font-bold whitespace-pre-line">
+                  {formatContactLines(contactPeople(plan.contacts, "security"))}
+                </span>
               </div>
             </div>
           </div>

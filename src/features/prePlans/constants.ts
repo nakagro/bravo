@@ -387,15 +387,13 @@ export function createEmptyPrePlanForm(brigadeName = "Wyndham Vale"): PrePlanFor
     occupancy: {
       staffBh: "",
       staffAh: "0",
-      occupantLabel: "Client",
-      occupantsBh: "",
-      occupantsAh: "0",
+      others: [],
     },
     specialInfo: [],
     contacts: {
-      businessHours: "",
-      afterHours: "",
-      security: "",
+      businessHoursPeople: [],
+      afterHoursPeople: [],
+      securityPeople: [],
     },
     hazards: [],
     hazardsNote: "",
@@ -472,18 +470,16 @@ export const SYNTHETIC_SAMPLE_PREPLAN: PrePlanFormValues = {
   occupancy: {
     staffBh: "8",
     staffAh: "0",
-    occupantLabel: "Customer",
-    occupantsBh: "50 - 120",
-    occupantsAh: "0",
+    others: [{ label: "Customer", bh: "50 - 120", ah: "0" }],
   },
   specialInfo: [
     { text: "Fire pump enclosure located near hydrant booster cabinet in carpark", highlight: true },
     { text: "Plant room contains bulk pool dosing chemicals (see manifest)", highlight: true },
   ],
   contacts: {
-    businessHours: "Centre Manager - 0412 345 678",
-    afterHours: "Centre Manager - 0412 345 678",
-    security: "Example Patrols - 03 9000 0000",
+    businessHoursPeople: [{ name: "Centre Manager", phone: "0412 345 678" }],
+    afterHoursPeople: [{ name: "Centre Manager", phone: "0412 345 678" }],
+    securityPeople: [{ name: "Example Patrols", phone: "03 9000 0000" }],
   },
   hazards: [
     {

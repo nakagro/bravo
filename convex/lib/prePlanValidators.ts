@@ -10,6 +10,8 @@ export const PRE_PLAN_MAX_MAP_ANNOTATIONS = 100;
 export const PRE_PLAN_MAX_PAGE_ITEMS = 8;
 export const PRE_PLAN_MAX_CHEMICALS = 60;
 export const PRE_PLAN_MAX_PAGES = 20;
+export const PRE_PLAN_MAX_OCCUPANT_TYPES = 6;
+export const PRE_PLAN_MAX_CONTACTS_PER_GROUP = 6;
 
 export const prePlanStatusValidator = v.union(
   v.literal("draft"),
@@ -67,12 +69,23 @@ export const prePlanServicesValidator = v.object({
 });
 export type PrePlanServices = Infer<typeof prePlanServicesValidator>;
 
+/** One occupant type besides staff, e.g. { label: "Students", bh: "~450", ah: "0" }. */
+export const prePlanOccupantValidator = v.object({
+  label: v.string(),
+  bh: v.string(),
+  ah: v.string(),
+});
+export type PrePlanOccupant = Infer<typeof prePlanOccupantValidator>;
+
 export const prePlanOccupancyValidator = v.object({
   staffBh: v.string(),
   staffAh: v.string(),
-  occupantLabel: v.string(),
-  occupantsBh: v.string(),
-  occupantsAh: v.string(),
+  /** Every occupant type besides staff. When set, the single legacy type below is ignored. */
+  others: v.optional(v.array(prePlanOccupantValidator)),
+  // Legacy: the one occupant type plans held before `others`. Read only when `others` is absent.
+  occupantLabel: v.optional(v.string()),
+  occupantsBh: v.optional(v.string()),
+  occupantsAh: v.optional(v.string()),
 });
 export type PrePlanOccupancy = Infer<typeof prePlanOccupancyValidator>;
 
@@ -82,10 +95,20 @@ export const prePlanSpecialInfoItemValidator = v.object({
 });
 export type PrePlanSpecialInfoItem = Infer<typeof prePlanSpecialInfoItemValidator>;
 
+export const prePlanContactPersonValidator = v.object({
+  name: v.string(),
+  phone: v.string(),
+});
+export type PrePlanContactPerson = Infer<typeof prePlanContactPersonValidator>;
+
 export const prePlanContactsValidator = v.object({
-  businessHours: v.string(),
-  afterHours: v.string(),
-  security: v.string(),
+  businessHoursPeople: v.optional(v.array(prePlanContactPersonValidator)),
+  afterHoursPeople: v.optional(v.array(prePlanContactPersonValidator)),
+  securityPeople: v.optional(v.array(prePlanContactPersonValidator)),
+  // Legacy free text, one "Name - number" per line. Read only when the matching list is absent.
+  businessHours: v.optional(v.string()),
+  afterHours: v.optional(v.string()),
+  security: v.optional(v.string()),
 });
 export type PrePlanContacts = Infer<typeof prePlanContactsValidator>;
 

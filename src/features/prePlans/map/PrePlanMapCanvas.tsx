@@ -34,6 +34,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { SegmentedTabs } from "@/components/shared/SegmentedTabs";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -723,7 +724,7 @@ export function PrePlanMapCanvas({
 
   if (mapError) {
     return (
-      <div className="rounded-lg border border-border bg-card p-6 text-center space-y-2">
+      <Card className="p-6 text-center space-y-2">
         <p className="font-medium text-destructive">Unable to initialize interactive map</p>
         <p className="text-sm text-muted-foreground">{mapError}</p>
         {initialMap?.snapshotUrl && (
@@ -733,7 +734,7 @@ export function PrePlanMapCanvas({
             className="mx-auto max-h-96 rounded border mt-4 object-contain"
           />
         )}
-      </div>
+      </Card>
     );
   }
 
@@ -830,7 +831,7 @@ export function PrePlanMapCanvas({
 
       {/* Edit Mode Toolbar: Address Search + Drawing Tools */}
       {mode === "edit" && (
-        <div className="space-y-3 rounded-lg border bg-card p-3">
+        <Card className="space-y-3 p-3">
           {/* Address Geocoder */}
           <div className="relative flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
@@ -1054,7 +1055,7 @@ export function PrePlanMapCanvas({
               </div>
             </div>
           )}
-        </div>
+        </Card>
       )}
 
       {/* Map Viewport */}
@@ -1067,7 +1068,7 @@ export function PrePlanMapCanvas({
 
       {/* Selected Annotation Inspector (View or Edit) */}
       {selectedAnnotation && (
-        <div className="rounded-lg border bg-card p-3 space-y-2.5">
+        <Card className="space-y-2.5 p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               {selectedAnnotation.kind === "marker" && (
@@ -1152,14 +1153,14 @@ export function PrePlanMapCanvas({
               )}
             </div>
           )}
-        </div>
+        </Card>
       )}
 
       {/* Used Tactical Legend Strip */}
       {(usedLegend.markers.length > 0 ||
         usedLegend.lines.length > 0 ||
         usedLegend.polygons.length > 0) && (
-        <div className="rounded-lg border bg-card p-3">
+        <Card className="p-3">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
             Tactical Map Legend ({annotations.length} annotations)
           </p>
@@ -1202,12 +1203,12 @@ export function PrePlanMapCanvas({
               );
             })}
           </div>
-        </div>
+        </Card>
       )}
 
       {/* Edit Mode: Print Integration & Save Footer */}
       {mode === "edit" && (
-        <div className="rounded-lg border bg-card p-4 space-y-4">
+        <Card className="space-y-4 p-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="map-title" className="text-xs font-medium">
@@ -1278,7 +1279,7 @@ export function PrePlanMapCanvas({
               {saving ? "Capturing & Saving..." : "Save Map & Update Print Snapshot"}
             </Button>
           </div>
-        </div>
+        </Card>
       )}
     </div>
   );

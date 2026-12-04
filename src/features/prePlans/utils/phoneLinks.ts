@@ -35,3 +35,33 @@ export function splitContactPhoneLinks(text: string): ContactTextSegment[] {
   }
   return segments;
 }
+
+export type ContactEntry = {
+  /** Who to call, e.g. "Centre Manager"; empty when the line is only a number. */
+  name: string;
+  phones: Array<{ label: string; href: string }>;
+};
+
+/**
+ * One entry per line of a contact field, with the phone numbers pulled out so
+ * they can be shown as call buttons: "Barwon Security - 1300 656 660" becomes
+ * { name: "Barwon Security", phones: [1300 656 660] }.
+ */
+export function parseContactEntries(text?: string): ContactEntry[] {
+  if (!text?.trim()) return [];
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const segments = splitContactPhoneLinks(line);
+      const phones = segments.flatMap((s) => (s.kind === "phone" ? [{ label: s.label, href: s.href }] : []));
+      const name = segments
+        .flatMap((s) => (s.kind === "text" ? [s.value] : []))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .replace(/^[\s\-–:,/|]+|[\s\-–:,/|]+$/g, "")
+        .trim();
+      return { name, phones };
+    });
+}

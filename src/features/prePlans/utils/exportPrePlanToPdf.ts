@@ -8,6 +8,7 @@ import {
 } from "../constants";
 import { collectUsedLegendItems } from "../map/mapStyles";
 import type { PrePlanDetail } from "../types";
+import { contactPeople, formatContactLines, occupantTypes } from "./occupancyContacts";
 
 const PAGE_W = 420;
 const PAGE_H = 297;
@@ -658,30 +659,34 @@ export async function buildPrePlanPdfDocument(
     }
   });
 
-  // OCCUPANCY
-  drawSidebarRow("OCCUPANCY", 10.5, (cx, cy) => {
+  // OCCUPANCY: staff, then one row per other occupant type
+  const occupancyRows = [
+    { label: "Staff", bh: plan.occupancy.staffBh, ah: plan.occupancy.staffAh },
+    ...occupantTypes(plan.occupancy),
+  ];
+  const occupancyRowH = 5.25;
+  const occupancyH = occupancyRows.length * occupancyRowH;
+  drawSidebarRow("OCCUPANCY", occupancyH, (cx, cy) => {
     const c1 = valW * 0.22;
     const c2 = valW * 0.28;
     const c3 = valW * 0.22;
-    const midY = cy + 5.25;
-    doc.line(cx, midY, cx + valW, midY);
-    doc.line(cx + c1, cy, cx + c1, cy + 10.5);
-    doc.line(cx + c1 + c2, cy, cx + c1 + c2, cy + 10.5);
-    doc.line(cx + c1 + c2 + c3, cy, cx + c1 + c2 + c3, cy + 10.5);
+    for (let i = 1; i < occupancyRows.length; i++) {
+      doc.line(cx, cy + i * occupancyRowH, cx + valW, cy + i * occupancyRowH);
+    }
+    doc.line(cx + c1, cy, cx + c1, cy + occupancyH);
+    doc.line(cx + c1 + c2, cy, cx + c1 + c2, cy + occupancyH);
+    doc.line(cx + c1 + c2 + c3, cy, cx + c1 + c2 + c3, cy + occupancyH);
 
     doc.setFontSize(7.8);
-    doc.setFont("helvetica", "bold");
-    doc.text("Staff (BH)", cx + 1.5, cy + 3.7);
-    doc.text("Staff (AH)", cx + c1 + c2 + 1.5, cy + 3.7);
-    const occLbl = plan.occupancy.occupantLabel || "Client";
-    doc.text(`${occLbl} (BH)`, cx + 1.5, midY + 3.7);
-    doc.text(`${occLbl} (AH)`, cx + c1 + c2 + 1.5, midY + 3.7);
-
-    doc.setFont("helvetica", "normal");
-    doc.text(plan.occupancy.staffBh, cx + c1 + 1.5, cy + 3.7);
-    doc.text(plan.occupancy.staffAh, cx + c1 + c2 + c3 + 1.5, cy + 3.7);
-    doc.text(plan.occupancy.occupantsBh, cx + c1 + 1.5, midY + 3.7);
-    doc.text(plan.occupancy.occupantsAh, cx + c1 + c2 + c3 + 1.5, midY + 3.7);
+    occupancyRows.forEach((row, i) => {
+      const y = cy + i * occupancyRowH + 3.7;
+      doc.setFont("helvetica", "bold");
+      doc.text(`${row.label} (BH)`, cx + 1.5, y);
+      doc.text(`${row.label} (AH)`, cx + c1 + c2 + 1.5, y);
+      doc.setFont("helvetica", "normal");
+      doc.text(row.bh, cx + c1 + 1.5, y);
+      doc.text(row.ah, cx + c1 + c2 + c3 + 1.5, y);
+    });
   });
 
   // SPECIAL INFO
@@ -718,9 +723,9 @@ export async function buildPrePlanPdfDocument(
 
   // CONTACTS
   const contactInputItems: Array<[string, string]> = [
-    ["Business Hours:", plan.contacts.businessHours],
-    ["After Hours:", plan.contacts.afterHours],
-    ["Security:", plan.contacts.security],
+    ["Business Hours:", formatContactLines(contactPeople(plan.contacts, "businessHours"))],
+    ["After Hours:", formatContactLines(contactPeople(plan.contacts, "afterHours"))],
+    ["Security:", formatContactLines(contactPeople(plan.contacts, "security"))],
   ];
   doc.setFont("helvetica", "bold");
   doc.setFontSize(7.8);

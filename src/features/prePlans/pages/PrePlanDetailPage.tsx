@@ -7,11 +7,10 @@ import {
   ArchiveRestore,
   ArrowLeft,
   CalendarCheck,
+  ChevronRight,
   Copy,
   Download,
-  Droplets,
   EllipsisVertical,
-  Flame,
   History,
   KeyRound,
   Loader2,
@@ -19,14 +18,12 @@ import {
   Pencil,
   Phone,
   Printer,
-  ShieldAlert,
   Trash2,
-  Users,
-  Wrench,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import type { PrePlanContactPerson } from "../types";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PageTabs } from "@/components/shared/PageTabs";
@@ -43,7 +40,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { formatDate, formatDateTime } from "@/lib/dateFormat";
 import { toastError } from "@/lib/errors";
+import { statusToneDotClasses, statusToneTextClasses } from "@/lib/statusTone";
+import { cn } from "@/lib/utils";
 import {
   formatPrePlanDate,
   getReviewState,
@@ -52,7 +52,20 @@ import {
 import { PrePlanReviewDialog } from "../components/PrePlanReviewDialog";
 import { ScaledA3Preview } from "../components/ScaledA3Preview";
 import { SupplementaryPagesManager } from "../components/SupplementaryPagesManager";
-import { splitContactPhoneLinks } from "../utils/phoneLinks";
+import {
+  getReviewNotice,
+  isBlankValue,
+  mergeRowsWithSameValue,
+  toDisplayCase,
+  withoutBlankRows,
+} from "../utils/display";
+import {
+  CONTACT_GROUPS,
+  contactPeople,
+  formatContactLines,
+  occupantTypes,
+  phoneHref,
+} from "../utils/occupancyContacts";
 
 const LazyMapCanvas = lazy(() =>
   import("../map/PrePlanMapCanvas").then((m) => ({ default: m.PrePlanMapCanvas })),
@@ -74,36 +87,142 @@ function KeyValueRows({
   rows: Array<{ label: string; value?: ReactNode }>;
 }) {
   return (
-    <div className="divide-y divide-border/60 text-sm">
+    <dl className="divide-y divide-border border-t border-border text-sm">
       {rows.map((row) => (
-        <div key={row.label} className="grid grid-cols-3 gap-2 py-1.5 first:pt-0 last:pb-0">
-          <span className="text-xs font-medium text-muted-foreground">{row.label}</span>
-          <span className="col-span-2 min-w-0 break-words font-medium">{row.value || "-"}</span>
+        <div
+          key={row.label}
+          className="flex flex-col gap-0.5 py-2 sm:grid sm:grid-cols-[minmax(6.5rem,38%)_1fr] sm:gap-3"
+        >
+          {/* Phones stack the label above the value so both get the full width. */}
+          <dt className="text-xs text-muted-foreground sm:text-sm">{row.label}</dt>
+          <dd className="min-w-0 break-words">{row.value ?? "-"}</dd>
         </div>
       ))}
-    </div>
+    </dl>
   );
 }
 
-function ContactTextWithLinks({ text }: { text?: string }) {
-  const value = text?.trim();
-  if (!value) return <>-</>;
-  const segments = splitContactPhoneLinks(value);
+/** A plain heading and content: plan sections read as one document, not a stack of boxes. */
+function SummarySection({
+  title,
+  count,
+  action,
+  children,
+}: {
+  title: string;
+  count?: number;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <span className="whitespace-pre-line">
-      {segments.map((seg, idx) =>
-        seg.kind === "phone" ? (
-          <a
-            key={idx}
-            href={seg.href}
-            className="whitespace-nowrap font-medium underline decoration-muted-foreground/50 underline-offset-2 hover:text-primary"
-          >
-            {seg.label}
-          </a>
-        ) : (
-          <span key={idx}>{seg.value}</span>
-        ),
+    <section className="min-w-0">
+      <div className="mb-2 flex items-center gap-2">
+        <h2 className="text-base font-semibold">{title}</h2>
+        {count !== undefined && count > 0 && (
+          <Badge variant="secondary" className="tabular-nums">
+            {count}
+          </Badge>
+        )}
+        {action && <div className="ml-auto">{action}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Quick-reference facts (access, contacts...). A boxed panel in the desktop
+ * right-hand column; on narrower screens, where it sits among the other
+ * sections, it drops the box and reads like a SummarySection.
+ */
+function RailPanel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Card className="border-0 bg-transparent shadow-none lg:border lg:bg-card lg:shadow">
+      <CardContent className="p-0 lg:p-4">
+        <h2 className="mb-2 text-base font-semibold lg:text-sm">{title}</h2>
+        {children}
+      </CardContent>
+    </Card>
+  );
+}
+
+type PlanPhoto = { url?: string | null; caption?: string };
+
+function PhotoSection({
+  title,
+  caption,
+  photos,
+  fallbackAlt,
+  onOpen,
+}: {
+  title: string;
+  caption?: string;
+  photos: PlanPhoto[];
+  fallbackAlt: string;
+  onOpen: (photo: { url: string; caption?: string }) => void;
+}) {
+  return (
+    <SummarySection title={title}>
+      {caption && <p className="mb-2 text-sm text-muted-foreground">{caption}</p>}
+      {photos.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No photos</p>
+      ) : (
+        <div className={cn("grid gap-2", photos.length > 1 && "grid-cols-2")}>
+          {photos.map((p, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => p.url && onOpen({ url: p.url, caption: p.caption })}
+              className="overflow-hidden rounded-md border text-left transition-colors hover:border-primary"
+            >
+              {p.url && (
+                <img src={p.url} alt={p.caption || fallbackAlt} className="h-44 w-full object-cover" />
+              )}
+              {p.caption && <div className="truncate p-1.5 text-sm">{p.caption}</div>}
+            </button>
+          ))}
+        </div>
       )}
+    </SummarySection>
+  );
+}
+
+/** "BH 2 · AH 0" from business-hours / after-hours counts; blank when neither is set. */
+function formatBhAh(bh?: string, ah?: string): string | undefined {
+  const parts = [
+    !isBlankValue(bh) ? `BH ${bh!.trim()}` : null,
+    !isBlankValue(ah) ? `AH ${ah!.trim()}` : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+/** Each contact on its own line, the number as a call button big enough to hit from a truck. */
+function ContactCallList({ people }: { people: PrePlanContactPerson[] }) {
+  if (people.length === 0) return <>-</>;
+  return (
+    <span className="block space-y-2">
+      {people.map((person, idx) => {
+        const href = phoneHref(person.phone);
+        return (
+          <span key={idx} className="block space-y-1">
+            {person.name && <span className="block">{person.name}</span>}
+            {href ? (
+              <Button
+                asChild
+                variant="outline"
+                className="h-11 w-full justify-start gap-2 font-medium tabular-nums lg:h-9"
+              >
+                <a href={href} aria-label={`Call ${person.name ? `${person.name}, ` : ""}${person.phone}`}>
+                  <Phone className="size-4 text-muted-foreground" />
+                  {person.phone}
+                </a>
+              </Button>
+            ) : (
+              person.phone && <span className="block">{person.phone}</span>
+            )}
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -220,7 +339,7 @@ export function PrePlanDetailPage() {
 
   if (plan === undefined) {
     return (
-      <div className="space-y-4 max-w-5xl" data-component="PrePlanDetailPage">
+      <div className="space-y-4" data-component="PrePlanDetailPage">
         <div className="flex items-center justify-between">
           <Skeleton className="h-8 w-28 rounded-md" />
           <Skeleton className="h-9 w-24 rounded-md" />
@@ -238,7 +357,7 @@ export function PrePlanDetailPage() {
 
   if (plan === null) {
     return (
-      <div className="max-w-5xl" data-component="PrePlanDetailPage">
+      <div data-component="PrePlanDetailPage">
         <EmptyState
           icon={<MapIcon />}
           title="Pre-plan not found"
@@ -255,11 +374,8 @@ export function PrePlanDetailPage() {
 
   const statusMeta = PRE_PLAN_STATUS_META[plan.status];
   const reviewState = getReviewState(plan.reviewDate, nowMs);
-  const showReviewBadge =
-    reviewState.kind === "overdue" ||
-    reviewState.kind === "due_soon" ||
-    reviewState.kind === "unset";
-  const pegDisplay = plan.keyPegLabel || plan.linkedKey?.pegNumber || "N/A";
+  const reviewNotice = getReviewNotice(plan.reviewDate, nowMs);
+  const pegDisplay = plan.keyPegLabel || plan.linkedKey?.pegNumber || "";
   const keyItems =
     plan.keyItemsSummary && plan.keyItemsSummary.length > 0
       ? plan.keyItemsSummary
@@ -270,56 +386,169 @@ export function PrePlanDetailPage() {
     plan.alarmTypes.thermal && "Thermal",
     plan.alarmTypes.sprinkler && "Sprinkler",
     plan.alarmTypes.vesda && "VESDA",
-    plan.alarmTypes.gasSuppression && "Gas Suppression",
+    plan.alarmTypes.gasSuppression && "Gas suppression",
   ].filter(Boolean) as string[];
 
   const highlightedWarnings = plan.specialInfo.filter((s) => s.highlight);
   const siteNotes = plan.specialInfo.filter((s) => !s.highlight);
   const hasChemicalManifestPage = plan.pages.some((p) => p.layout === "chemical-manifest");
+  const showHazardQuantity = plan.hazards.some((h) => !isBlankValue(h.quantity));
 
-  const applianceRows = [
+  // Imported plans store most fields in capitals; screen values share one casing.
+  const displayCased = (rows: Array<{ label: string; value?: string }>) =>
+    rows.map((row) => ({ label: row.label, value: toDisplayCase(row.value) }));
+
+  const applianceRows = displayCased(withoutBlankRows([
     { label: "Pumper", value: plan.appliances.pumper },
-    { label: "2nd Pump", value: plan.appliances.secondPump },
-    { label: "3rd Pump", value: plan.appliances.thirdPump },
-    ...(plan.appliances.extra ?? []).map((ex) => ({
-      label: ex.label,
-      value: ex.location,
-    })),
-  ];
+    { label: "2nd pump", value: plan.appliances.secondPump },
+    { label: "3rd pump", value: plan.appliances.thirdPump },
+    ...(plan.appliances.extra ?? []).map((ex) => ({ label: ex.label, value: ex.location })),
+  ]));
 
-  const escalationRows = [
+  // Rows that say the same thing collapse into one ("Pumpers / Tankers, Aerials: Main carpark").
+  const escalationRows = displayCased(mergeRowsWithSameValue([
     { label: "Pumpers / Tankers", value: plan.escalation.pumpersTankers },
     { label: "Aerials", value: plan.escalation.aerials },
     { label: "MCV / FCV", value: plan.escalation.mcvFcv },
     { label: "Specialist", value: plan.escalation.specialistAppliance },
-    { label: "Staging Area", value: plan.escalation.stagingArea },
-    { label: "Road Closures", value: plan.escalation.roadClosures },
-  ];
+    { label: "Staging area", value: plan.escalation.stagingArea },
+    { label: "Road closures", value: plan.escalation.roadClosures },
+  ]));
 
-  const serviceRows = [
-    { label: "Main Switchboard", value: plan.services.mainSwitchBoard },
-    { label: "Gas Isolation", value: plan.services.gasIsolation },
-    { label: "Water Isolation", value: plan.services.waterIsolation },
-    ...(plan.services.solarPvIsolation
-      ? [{ label: "PV / Solar", value: plan.services.solarPvIsolation }]
-      : []),
-  ];
+  const waterAndIsolationRows = displayCased(withoutBlankRows([
+    { label: "Primary main", value: plan.waterSupply.primaryMain },
+    { label: "Secondary main", value: plan.waterSupply.secondaryMain },
+    { label: "Ring main", value: plan.waterSupply.ringMain },
+    { label: "Other water", value: plan.waterSupply.other },
+    { label: "Main switchboard", value: plan.services.mainSwitchBoard },
+    { label: "Gas isolation", value: plan.services.gasIsolation },
+    { label: "Water isolation", value: plan.services.waterIsolation },
+    { label: "PV / solar", value: plan.services.solarPvIsolation },
+  ]));
 
-  const waterSupplyRows = [
-    { label: "Primary Main", value: plan.waterSupply.primaryMain },
-    { label: "Secondary Main", value: plan.waterSupply.secondaryMain },
-    { label: "Ring Main", value: plan.waterSupply.ringMain },
-    { label: "Other", value: plan.waterSupply.other },
-  ];
+  // The same person for business and after hours shows once.
+  const peopleByText = new Map<string, PrePlanContactPerson[]>();
+  const contactRows = mergeRowsWithSameValue(
+    CONTACT_GROUPS.map(({ key, label }) => {
+      const people = contactPeople(plan.contacts, key);
+      const text = formatContactLines(people);
+      peopleByText.set(text, people);
+      return { label: label.charAt(0) + label.slice(1).toLowerCase(), value: text };
+    }),
+  );
 
-  const contactRows = [
-    { label: "Business Hours", value: <ContactTextWithLinks text={plan.contacts.businessHours} /> },
-    { label: "After Hours", value: <ContactTextWithLinks text={plan.contacts.afterHours} /> },
-    { label: "Security", value: <ContactTextWithLinks text={plan.contacts.security} /> },
-  ];
+  const occupancyRows = withoutBlankRows([
+    { label: "Staff", value: formatBhAh(plan.occupancy.staffBh, plan.occupancy.staffAh) },
+    ...occupantTypes(plan.occupancy).map((o) => ({ label: o.label || "Other", value: formatBhAh(o.bh, o.ah) })),
+  ]);
+
+  const siteDetailRows = withoutBlankRows<ReactNode>([
+    { label: "Type", value: toDisplayCase(plan.businessType) },
+    { label: "Melway", value: plan.mapRef },
+    { label: "Brigade area", value: toDisplayCase(plan.brigadeArea) },
+    { label: "Response", value: plan.responseCode },
+    { label: "Last reviewed", value: plan.dateChecked ? formatDate(plan.dateChecked) : undefined },
+    {
+      label: "Next review",
+      value: plan.reviewDate ? (
+        <span className={statusToneTextClasses[reviewState.tone]}>{formatDate(plan.reviewDate)}</span>
+      ) : undefined,
+    },
+  ]);
+
+  const accessPanel = (
+    <RailPanel title="Access">
+      <KeyValueRows
+        rows={[
+          {
+            label: "Keys",
+            value: plan.hasKeys ? (
+              <span className="space-y-0.5">
+                <span className="flex items-center gap-1.5 font-semibold">
+                  <KeyRound className="size-4 text-muted-foreground" />
+                  {pegDisplay || "Held"}
+                </span>
+                {keyItems.length > 0 && (
+                  <span className="block text-sm font-normal text-muted-foreground">
+                    {keyItems.join(" / ")}
+                  </span>
+                )}
+                {plan.linkedKey && (
+                  <Link to="/keys" className="block text-sm font-normal underline underline-offset-2 hover:text-primary">
+                    Key register
+                  </Link>
+                )}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">None</span>
+            ),
+          },
+          {
+            label: "Alarm / ASE",
+            value: plan.isAlarmedPremises ? (
+              <span>
+                <span className="block font-semibold">{plan.alarmNumber || "-"}</span>
+                {plan.aseNumber && <span className="block text-muted-foreground">ASE {plan.aseNumber}</span>}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">Not alarmed</span>
+            ),
+          },
+          // Keys and alarm say "None" on purpose; an empty door code says nothing.
+          ...(isBlankValue(plan.doorCodes)
+            ? []
+            : [
+                {
+                  label: toDisplayCase(plan.accessCodeLabel) || "Door codes",
+                  value: <span className="font-mono font-semibold">{plan.doorCodes}</span>,
+                },
+              ]),
+          {
+            label: "Fire panel",
+            value: (
+              <span>
+                {toDisplayCase(plan.fipLocation) || (
+                  <span className="text-muted-foreground">{plan.isAlarmedPremises ? "-" : "None"}</span>
+                )}
+                {activeAlarmTypes.length > 0 && (
+                  <span className="block text-muted-foreground">{activeAlarmTypes.join(" · ")}</span>
+                )}
+              </span>
+            ),
+          },
+        ]}
+      />
+    </RailPanel>
+  );
+
+  const contactsPanel =
+    contactRows.length > 0 ? (
+      <RailPanel title="Contacts">
+        <KeyValueRows
+          rows={contactRows.map((row) => ({
+            label: row.label,
+            value: <ContactCallList people={peopleByText.get(row.value) ?? []} />,
+          }))}
+        />
+      </RailPanel>
+    ) : null;
+
+  const occupancyPanel =
+    occupancyRows.length > 0 ? (
+      <RailPanel title="Occupancy">
+        <KeyValueRows rows={occupancyRows} />
+      </RailPanel>
+    ) : null;
+
+  const siteDetailsPanel =
+    siteDetailRows.length > 0 ? (
+      <RailPanel title="Site details">
+        <KeyValueRows rows={siteDetailRows} />
+      </RailPanel>
+    ) : null;
 
   return (
-    <div className="space-y-4 max-w-5xl" data-component="PrePlanDetailPage">
+    <div className="space-y-4" data-component="PrePlanDetailPage">
       {/* Top Utility Bar (matches EventDetailPage) */}
       <div className="flex items-center justify-between gap-3">
         <Link
@@ -357,11 +586,16 @@ export function PrePlanDetailPage() {
           )}
 
           <DropdownMenu>
-            <DropdownMenuTrigger
-              className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-md border border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={`More options for ${plan.premisesName}`}
-            >
-              <EllipsisVertical className="h-4 w-4" />
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="min-h-10 min-w-10"
+                aria-label={`More options for ${plan.premisesName}`}
+              >
+                <EllipsisVertical className="h-4 w-4" />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
               <DropdownMenuItem
@@ -418,33 +652,39 @@ export function PrePlanDetailPage() {
         </div>
       </div>
 
-      {/* Premises Identity Header */}
-      <div className="space-y-1.5 min-w-0">
-        <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white tracking-tight leading-tight">
-          {plan.premisesName}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {plan.address}
-          {plan.brigadeArea ? ` · ${plan.brigadeArea}` : ""}
-          {plan.responseCode ? ` · Response ${plan.responseCode}` : ""}
-        </p>
-        {(plan.businessType || plan.mapRef || plan.status !== "active" || showReviewBadge) && (
-          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-            {plan.businessType && <span>{plan.businessType}</span>}
-            {plan.mapRef && (
-              <Badge variant="outline" className="font-mono whitespace-nowrap">
-                Map Ref {plan.mapRef}
-              </Badge>
+      {/* Premises identity: name, address, and the review line only when it needs attention */}
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-tight text-gray-900 dark:text-white">
+            {plan.premisesName}
+          </h1>
+          {plan.status !== "active" && (
+            <Badge tone={statusMeta.tone} className="whitespace-nowrap">
+              {statusMeta.label}
+            </Badge>
+          )}
+        </div>
+        <p className="text-base text-muted-foreground">{toDisplayCase(plan.address)}</p>
+        {reviewNotice && (
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-sm font-semibold",
+              statusToneTextClasses[reviewNotice.tone],
             )}
-            {plan.status !== "active" && (
-              <Badge tone={statusMeta.tone} className="whitespace-nowrap">
-                {statusMeta.label}
-              </Badge>
-            )}
-            {showReviewBadge && (
-              <Badge tone={reviewState.tone} className="whitespace-nowrap">
-                {reviewState.label}
-              </Badge>
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <span className={cn("size-2 rounded-full", statusToneDotClasses[reviewNotice.tone])} />
+              {reviewNotice.long}
+            </span>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setReviewOpen(true)}
+                className="inline-flex min-h-8 items-center font-medium text-foreground hover:underline underline-offset-2"
+              >
+                Review now
+                <ChevronRight className="size-4" />
+              </button>
             )}
           </div>
         )}
@@ -469,398 +709,178 @@ export function PrePlanDetailPage() {
         aria-labelledby={`tab-${activeTab}`}
       >
         {activeTab === "summary" && (
-          <div className="space-y-4">
-            {/* Highlighted Special Warnings Banner */}
-            {highlightedWarnings.length > 0 && (
-              <div className="rounded-lg border border-red-300 bg-red-50 dark:border-red-800/70 dark:bg-red-950/40 p-3.5 space-y-1">
-                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-red-700 dark:text-red-300">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  Critical Warnings
-                </div>
-                {highlightedWarnings.map((item, idx) => (
-                  <p
-                    key={idx}
-                    className="text-sm font-semibold text-red-800 dark:text-red-200"
-                  >
-                    {item.text}
-                  </p>
-                ))}
-              </div>
-            )}
-
-            {/* Unified 2x2 / 4-col Key Facts Card */}
-            <Card>
-              <CardContent className="p-0 grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border">
-                <div className="p-3 space-y-1 border-r border-border sm:border-r-0">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground flex items-center gap-1">
-                    <KeyRound className="h-3.5 w-3.5" />
-                    Keys
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-8">
+            {/* Main column */}
+            <div className="min-w-0 space-y-6">
+              {highlightedWarnings.length > 0 && (
+                <div className="rounded-lg border border-red-300 bg-red-50 dark:border-red-800/70 dark:bg-red-950/40 px-4 py-3 space-y-1">
+                  <div className="flex items-center gap-1.5 text-sm font-bold text-red-700 dark:text-red-300">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    Critical warnings
                   </div>
-                  {plan.hasKeys ? (
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="inline-flex h-5 px-1.5 items-center justify-center rounded bg-red-600 font-bold text-[11px] text-white shrink-0">
-                          Y
-                        </span>
-                        <span className="text-sm font-bold truncate">{pegDisplay}</span>
-                      </div>
-                      {keyItems.length > 0 && (
-                        <div className="text-[11px] text-muted-foreground truncate">
-                          {keyItems.join(" / ")}
-                        </div>
-                      )}
-                      {plan.linkedKey && (
-                        <Link
-                          to="/keys"
-                          className="inline-block text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          Key Register: {plan.linkedKey.pegNumber}
-                        </Link>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="text-sm text-muted-foreground">None</div>
-                  )}
+                  {highlightedWarnings.map((item, idx) => (
+                    <p key={idx} className="text-sm sm:text-base font-semibold text-red-800 dark:text-red-200">
+                      {item.text}
+                    </p>
+                  ))}
                 </div>
+              )}
 
-                <div className="p-3 space-y-1">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    Alarm / ASE
+              {/* Phones: access facts sit straight under the warning */}
+              <div className="lg:hidden">{accessPanel}</div>
+
+              {siteNotes.length > 0 && (
+                <SummarySection title="Site notes">
+                  <div className="space-y-1 border-t border-border pt-2 text-sm">
+                    {siteNotes.map((item, idx) => (
+                      <p key={idx}>{item.text}</p>
+                    ))}
                   </div>
-                  {plan.isAlarmedPremises ? (
-                    <div className="space-y-0.5">
-                      <div className="text-sm font-bold text-red-700 dark:text-red-400">
-                        {plan.alarmNumber || "-"}
-                      </div>
-                      <div className="text-xs font-medium break-words">
-                        {plan.aseNumber || "No ASE listed"}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-sm text-muted-foreground">Not alarmed</div>
-                  )}
-                </div>
+                </SummarySection>
+              )}
 
-                <div className="p-3 space-y-1 border-r border-border sm:border-r-0">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    {plan.accessCodeLabel || "Door Codes"}
-                  </div>
-                  {plan.doorCodes?.trim() ? (
-                    <div className="text-sm font-bold font-mono break-words">{plan.doorCodes}</div>
-                  ) : (
-                    <div className="text-sm text-muted-foreground">None</div>
-                  )}
-                </div>
-
-                <div className="p-3 space-y-1">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    FIP &amp; Detection
-                  </div>
-                  <div className="text-sm font-semibold leading-snug">
-                    {plan.fipLocation.trim() ||
-                      (plan.isAlarmedPremises ? "-" : "None")}
-                  </div>
-                  {activeAlarmTypes.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {activeAlarmTypes.map((t) => (
-                        <Badge key={t} variant="secondary" className="text-[10px] px-1.5 py-0">
-                          {t}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Additional non-highlighted site notes */}
-            {siteNotes.length > 0 && (
-              <div className="rounded-lg border bg-muted/30 px-3.5 py-2.5 text-sm space-y-1">
-                <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Site Notes
-                </div>
-                {siteNotes.map((item, idx) => (
-                  <p key={idx} className="text-foreground">
-                    {item.text}
-                  </p>
-                ))}
-              </div>
-            )}
-
-            {/* Appliances & Escalation */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <Card>
-                <CardHeader className="py-3 px-4">
-                  <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
-                    <Flame className="h-4 w-4 text-muted-foreground" />
-                    Appliances On Scene
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="px-4 pb-4 pt-0">
-                  <KeyValueRows rows={applianceRows} />
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="py-3 px-4">
-                  <CardTitle className="text-sm font-semibold">
-                    Escalation Considerations
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="px-4 pb-4 pt-0">
-                  <KeyValueRows rows={escalationRows} />
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* Services, Water Supply, Occupancy, Contacts */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <Card>
-                <CardHeader className="py-3 px-4">
-                  <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
-                    <Wrench className="h-4 w-4 text-muted-foreground" />
-                    Services &amp; Isolation
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="px-4 pb-4 pt-0">
-                  <KeyValueRows rows={serviceRows} />
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="py-3 px-4">
-                  <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
-                    <Droplets className="h-4 w-4 text-muted-foreground" />
-                    Water Supply
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="px-4 pb-4 pt-0">
-                  <KeyValueRows rows={waterSupplyRows} />
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="py-3 px-4">
-                  <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
-                    <Users className="h-4 w-4 text-muted-foreground" />
-                    Occupancy
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="px-4 pb-4 pt-0">
-                  <div className="grid grid-cols-2 divide-x divide-border text-sm">
-                    <div className="pr-3">
-                      <div className="text-[11px] font-semibold text-muted-foreground">
-                        Staff (BH / AH)
-                      </div>
-                      <div className="font-semibold mt-0.5 tabular-nums">
-                        {plan.occupancy.staffBh || "-"} / {plan.occupancy.staffAh || "-"}
-                      </div>
-                    </div>
-                    <div className="pl-3">
-                      <div className="text-[11px] font-semibold text-muted-foreground">
-                        {plan.occupancy.occupantLabel || "Client"} (BH / AH)
-                      </div>
-                      <div className="font-semibold mt-0.5 tabular-nums">
-                        {plan.occupancy.occupantsBh || "-"} / {plan.occupancy.occupantsAh || "-"}
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="py-3 px-4">
-                  <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
-                    <Phone className="h-4 w-4 text-muted-foreground" />
-                    Contacts
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="px-4 pb-4 pt-0">
-                  <KeyValueRows rows={contactRows} />
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* Hazards */}
-            <Card>
-              <CardHeader className="py-3 px-4 flex flex-row items-center justify-between gap-2 space-y-0">
-                <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
-                  <ShieldAlert className="h-4 w-4 text-muted-foreground" />
-                  Hazards ({plan.hazards.length})
-                </CardTitle>
-                {hasChemicalManifestPage && (
-                  <button
-                    type="button"
-                    onClick={() => handleTabChange("pages")}
-                    className="text-xs font-medium text-primary hover:underline"
-                  >
-                    Full chemical manifest
-                  </button>
-                )}
-              </CardHeader>
-              <CardContent className="px-4 pb-4 pt-0 space-y-2">
+              <SummarySection
+                title="Hazards"
+                count={plan.hazards.length}
+                action={
+                  hasChemicalManifestPage ? (
+                    <button
+                      type="button"
+                      onClick={() => handleTabChange("pages")}
+                      className="inline-flex items-center text-sm font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      Full chemical manifest
+                      <ChevronRight className="size-4" />
+                    </button>
+                  ) : undefined
+                }
+              >
                 {plan.hazards.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No specific hazards listed.</p>
+                  <p className="border-t border-border pt-2 text-sm text-muted-foreground">
+                    No specific hazards listed.
+                  </p>
                 ) : (
                   <>
-                    {/* Mobile stacked hazard rows */}
-                    <div className="divide-y divide-border/60 sm:hidden">
+                    {/* Phones: stacked rows */}
+                    <div className="divide-y divide-border border-t border-border sm:hidden">
                       {plan.hazards.map((h, i) => (
-                        <div key={i} className="py-2 first:pt-0 last:pb-0 space-y-0.5">
+                        <div key={i} className="py-2 space-y-0.5">
                           <div className="flex items-start justify-between gap-2">
                             <span className="text-sm font-semibold leading-snug">{h.product}</span>
-                            {h.hb76 && h.hb76.toUpperCase() !== "N/A" && (
-                              <Badge variant="outline" className="font-mono text-[11px] shrink-0">
-                                HB76 {h.hb76}
-                              </Badge>
+                            {!isBlankValue(h.hb76) && (
+                              <span className="shrink-0 font-mono text-sm text-muted-foreground">
+                                {h.hb76}
+                              </span>
                             )}
                           </div>
-                          <div className="text-xs text-muted-foreground">
-                            {h.location || "-"}
-                            {h.quantity && h.quantity !== "-" ? ` · Qty ${h.quantity}` : ""}
+                          <div className="text-sm text-muted-foreground">
+                            {toDisplayCase(h.location) || "-"}
+                            {showHazardQuantity && !isBlankValue(h.quantity) ? ` · Qty ${h.quantity}` : ""}
                           </div>
                         </div>
                       ))}
                     </div>
 
-                    {/* Desktop/tablet 4-column table */}
-                    <div className="hidden sm:block overflow-x-auto">
-                      <table className="w-full text-sm border-collapse">
-                        <thead>
-                          <tr className="border-b text-xs text-muted-foreground text-left">
-                            <th className="py-1.5 pr-3">Product</th>
-                            <th className="py-1.5 pr-3">Quantity</th>
-                            <th className="py-1.5 pr-3">Location</th>
-                            <th className="py-1.5">HB76 #</th>
+                    {/* Wider screens: table */}
+                    <table className="hidden w-full border-collapse text-sm sm:table">
+                      <thead>
+                        <tr className="border-y border-border text-left text-muted-foreground">
+                          <th className="py-1.5 pr-3 font-medium">Product</th>
+                          {showHazardQuantity && <th className="py-1.5 pr-3 font-medium">Quantity</th>}
+                          <th className="py-1.5 pr-3 font-medium">Location</th>
+                          <th className="w-24 py-1.5 font-medium">UN / HB76</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {plan.hazards.map((h, i) => (
+                          <tr key={i} className="border-b border-border">
+                            <td className="py-2 pr-3 font-semibold">{h.product}</td>
+                            {showHazardQuantity && (
+                              <td className="py-2 pr-3">{isBlankValue(h.quantity) ? "-" : h.quantity}</td>
+                            )}
+                            <td className="py-2 pr-3">{toDisplayCase(h.location) || "-"}</td>
+                            <td className="py-2 font-mono">{isBlankValue(h.hb76) ? "-" : h.hb76}</td>
                           </tr>
-                        </thead>
-                        <tbody>
-                          {plan.hazards.map((h, i) => (
-                            <tr key={i} className="border-b last:border-b-0">
-                              <td className="py-1.5 pr-3 font-semibold">{h.product}</td>
-                              <td className="py-1.5 pr-3">{h.quantity || "-"}</td>
-                              <td className="py-1.5 pr-3">{h.location}</td>
-                              <td className="py-1.5 font-mono">{h.hb76 || "-"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                        ))}
+                      </tbody>
+                    </table>
                   </>
                 )}
                 {plan.hazardsNote && (
-                  <p className="text-xs font-semibold text-red-700 dark:text-red-400">
-                    {plan.hazardsNote}
-                  </p>
+                  <p className="pt-2 text-sm text-muted-foreground">{plan.hazardsNote}</p>
                 )}
-              </CardContent>
-            </Card>
+              </SummarySection>
 
-            {/* Photos Preview */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {plan.showFirePanelSection && (
-                <Card>
-                  <CardHeader className="py-3 px-4">
-                    <CardTitle className="text-sm font-semibold">View of Fire Panel</CardTitle>
-                  </CardHeader>
-                  <CardContent className="px-4 pb-4 pt-0 space-y-2">
-                    {plan.firePanelCaption && (
-                      <p className="text-xs font-medium text-muted-foreground">
-                        {plan.firePanelCaption}
-                      </p>
-                    )}
-                    {plan.firePanelPhotos.length === 0 ? (
-                      <p className="text-xs text-muted-foreground italic">No fire panel photos</p>
-                    ) : (
-                      <div
-                        className={`grid gap-2 ${
-                          plan.firePanelPhotos.length === 1 ? "grid-cols-1" : "grid-cols-2"
-                        }`}
-                      >
-                        {plan.firePanelPhotos.map((p, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() =>
-                              p.url && setLightboxPhoto({ url: p.url, caption: p.caption })
-                            }
-                            className="rounded border overflow-hidden hover:border-primary transition-colors text-left"
-                          >
-                            {p.url && (
-                              <img
-                                src={p.url}
-                                alt={p.caption || "Fire panel"}
-                                className="h-40 w-full object-cover"
-                              />
-                            )}
-                            {p.caption && (
-                              <div className="p-1.5 text-[11px] truncate font-medium">
-                                {p.caption}
-                              </div>
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
+              {(applianceRows.length > 0 || waterAndIsolationRows.length > 0) && (
+                <div className="grid gap-6 md:grid-cols-2">
+                  {applianceRows.length > 0 && (
+                    <SummarySection title="Appliances on scene">
+                      <KeyValueRows rows={applianceRows} />
+                    </SummarySection>
+                  )}
+                  {waterAndIsolationRows.length > 0 && (
+                    <SummarySection title="Water and isolation">
+                      <KeyValueRows rows={waterAndIsolationRows} />
+                    </SummarySection>
+                  )}
+                </div>
               )}
 
-              <Card>
-                <CardHeader className="py-3 px-4">
-                  <CardTitle className="text-sm font-semibold">Street View of Premise</CardTitle>
-                </CardHeader>
-                <CardContent className="px-4 pb-4 pt-0 space-y-2">
-                  {plan.streetViewCaption && (
-                    <p className="text-xs font-medium text-muted-foreground">
-                      {plan.streetViewCaption}
-                    </p>
+              {escalationRows.length > 0 && (
+                <SummarySection title="Escalation">
+                  <KeyValueRows rows={escalationRows} />
+                </SummarySection>
+              )}
+
+              {/* Phones: contacts and occupancy before the photos */}
+              <div className="space-y-4 lg:hidden">
+                {contactsPanel}
+                {occupancyPanel}
+              </div>
+
+              {(plan.showFirePanelSection || plan.streetViewPhotos.length > 0 || plan.streetViewCaption) && (
+                <div className="grid gap-6 md:grid-cols-2">
+                  {plan.showFirePanelSection && (
+                    <PhotoSection
+                      title="Fire panel"
+                      caption={plan.firePanelCaption}
+                      photos={plan.firePanelPhotos}
+                      fallbackAlt="Fire panel"
+                      onOpen={setLightboxPhoto}
+                    />
                   )}
-                  {plan.streetViewPhotos.length === 0 ? (
-                    <p className="text-xs text-muted-foreground italic">No street view photos</p>
-                  ) : (
-                    <div
-                      className={`grid gap-2 ${
-                        plan.streetViewPhotos.length === 1 ? "grid-cols-1" : "grid-cols-2"
-                      }`}
-                    >
-                      {plan.streetViewPhotos.map((p, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() =>
-                            p.url && setLightboxPhoto({ url: p.url, caption: p.caption })
-                          }
-                          className="rounded border overflow-hidden hover:border-primary transition-colors text-left"
-                        >
-                          {p.url && (
-                            <img
-                              src={p.url}
-                              alt={p.caption || "Street view"}
-                              className="h-40 w-full object-cover"
-                            />
-                          )}
-                          {p.caption && (
-                            <div className="p-1.5 text-[11px] truncate font-medium">
-                              {p.caption}
-                            </div>
-                          )}
-                        </button>
-                      ))}
-                    </div>
+                  {(plan.streetViewPhotos.length > 0 || plan.streetViewCaption) && (
+                    <PhotoSection
+                      title="Street view"
+                      caption={plan.streetViewCaption}
+                      photos={plan.streetViewPhotos}
+                      fallbackAlt="Street view"
+                      onOpen={setLightboxPhoto}
+                    />
                   )}
-                </CardContent>
-              </Card>
+                </div>
+              )}
+
+              <div className="lg:hidden">{siteDetailsPanel}</div>
             </div>
+
+            {/* Desktop: quick-reference column */}
+            {/* Sticky only on tall windows: the panels are ~1000px, and a sticky column taller than the window hides its bottom. */}
+            <aside className="hidden space-y-4 lg:top-[calc(var(--app-header-height,4rem)+1rem)] lg:block lg:[@media(min-height:1100px)]:sticky">
+              {accessPanel}
+              {contactsPanel}
+              {occupancyPanel}
+              {siteDetailsPanel}
+            </aside>
           </div>
         )}
 
         {activeTab === "map" && (
           <Suspense
             fallback={
-              <div className="flex items-center justify-center h-80 rounded-lg border bg-card">
+              <Card className="flex h-80 items-center justify-center">
                 <Spinner className="size-8 text-muted-foreground" />
-              </div>
+              </Card>
             }
           >
             <LazyMapCanvas
@@ -878,7 +898,7 @@ export function PrePlanDetailPage() {
 
         {activeTab === "print" && (
           <div className="space-y-4">
-            <div className="rounded-lg border bg-card p-3 flex flex-wrap items-center justify-between gap-2">
+            <Card className="flex flex-wrap items-center justify-between gap-2 p-3">
               <div className="text-sm">
                 <span className="font-semibold">A3 Landscape Pack</span>
                 <span className="text-muted-foreground ml-2 text-xs">
@@ -909,7 +929,7 @@ export function PrePlanDetailPage() {
                   </Link>
                 </Button>
               </div>
-            </div>
+            </Card>
 
             <ScaledA3Preview plan={plan} />
           </div>
@@ -985,7 +1005,7 @@ export function PrePlanDetailPage() {
                           </span>
                         </div>
                         <span className="text-xs text-muted-foreground tabular-nums">
-                          {new Date(entry.createdAt).toLocaleString("en-AU")}
+                          {formatDateTime(entry.createdAt)}
                         </span>
                       </div>
                     ))}

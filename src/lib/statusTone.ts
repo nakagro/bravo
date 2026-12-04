@@ -14,6 +14,15 @@ export const statusToneClasses: Record<StatusTone, string> = {
   neutral: "border-transparent bg-muted text-muted-foreground",
 };
 
+/** Text in the same tone, for a status line that isn't a pill. */
+export const statusToneTextClasses: Record<StatusTone, string> = {
+  success: "text-green-700 dark:text-green-400",
+  warning: "text-amber-700 dark:text-amber-400",
+  danger: "text-red-700 dark:text-red-400",
+  info: "text-blue-700 dark:text-blue-400",
+  neutral: "text-muted-foreground",
+};
+
 /** A small solid dot in the same tone, for a status mark beside a name. */
 export const statusToneDotClasses: Record<StatusTone, string> = {
   success: "bg-green-500",

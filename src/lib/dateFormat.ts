@@ -33,6 +33,14 @@ export const formatDate = (value: DateInput) =>
     timeZone: BRIGADE_TZ,
   });
 
+/** Month and year, e.g. "Feb 2025", on Melbourne time. */
+export const formatMonthYear = (value: DateInput) =>
+  toDate(value).toLocaleDateString("en-AU", {
+    month: "short",
+    year: "numeric",
+    timeZone: BRIGADE_TZ,
+  });
+
 /** Date and time, e.g. "15 Nov 2026, 2:15 pm", on Melbourne time. */
 export const formatDateTime = (value: DateInput) =>
   toDate(value).toLocaleString("en-AU", {

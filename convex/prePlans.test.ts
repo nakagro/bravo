@@ -239,6 +239,36 @@ describe("prePlans access and CRUD", () => {
     ).rejects.toThrow(/permission/i);
   });
 
+  it("saves several occupant types and per-person contacts, capped per group", async () => {
+    const { asOfficer } = await setup();
+    const occupancy = {
+      staffBh: "12",
+      staffAh: "2",
+      others: [
+        { label: "Residents", bh: "40", ah: "40" },
+        { label: "Visitors", bh: "10", ah: "0" },
+        { label: "Contractors", bh: "4", ah: "0" },
+      ],
+    };
+    const contacts = {
+      businessHoursPeople: [{ name: "Site Manager", phone: "0412 000 111" }],
+      afterHoursPeople: [],
+      securityPeople: [{ name: "Patrol Co", phone: "1300 000 222" }],
+    };
+    const id = await asOfficer.mutation(api.prePlans.create, buildSampleInput({ occupancy, contacts }));
+    const plan = await asOfficer.query(api.prePlans.get, { id });
+    expect(plan?.occupancy).toEqual(occupancy);
+    expect(plan?.contacts).toEqual(contacts);
+
+    const tooMany = Array.from({ length: 7 }, (_, i) => ({ name: `Person ${i}`, phone: "0400 000 000" }));
+    await expect(
+      asOfficer.mutation(
+        api.prePlans.create,
+        buildSampleInput({ contacts: { ...contacts, securityPeople: tooMany } }),
+      ),
+    ).rejects.toThrow(/at most 6/);
+  });
+
   it("supports linking keys, updating photos, tactical map, supplementary pages, reviews, filters, duplication, and cascading delete", async () => {
     const { asOfficer, asMember, ids } = await setup();
     const baseTime = Date.UTC(2026, 5, 1);

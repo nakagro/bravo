@@ -167,6 +167,36 @@ describe("exportPrePlanToPdf layout & content", () => {
     expect(stream).toContain("Night Monitoring - 0434 567 890");
   });
 
+  it("prints every occupant type and one line per listed contact", async () => {
+    const plan = makeSyntheticPlan({
+      pages: [],
+      occupancy: {
+        staffBh: "12",
+        staffAh: "2",
+        others: [
+          { label: "Residents", bh: "40", ah: "40" },
+          { label: "Visitors", bh: "10 - 30", ah: "0" },
+        ],
+      },
+      contacts: {
+        businessHoursPeople: [{ name: "Site Manager", phone: "0412 000 111" }],
+        afterHoursPeople: [],
+        securityPeople: [
+          { name: "Patrol Co", phone: "1300 000 222" },
+          { name: "", phone: "0400 000 333" },
+        ],
+      },
+    });
+    const doc = await buildPrePlanPdfDocument(plan, { imageLoader: async () => null });
+    const stream = getPageStream(doc as unknown as { internal: { pages: string[][] } }, 1);
+    for (const text of ["Staff \\(BH\\)", "Residents \\(AH\\)", "Visitors \\(BH\\)", "10 - 30"]) {
+      expect(stream).toContain(text);
+    }
+    expect(stream).toContain("Site Manager - 0412 000 111");
+    expect(stream).toContain("Patrol Co - 1300 000 222");
+    expect(stream).toContain("0400 000 333");
+  });
+
   it("splits a 17-row chemical manifest cleanly onto a single supplementary page and accounts for optional map page", async () => {
     const plan = makeSyntheticPlan();
     const docNoMap = await buildPrePlanPdfDocument(plan, {

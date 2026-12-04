@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitContactPhoneLinks } from "./phoneLinks";
+import { parseContactEntries, splitContactPhoneLinks } from "./phoneLinks";
 
 describe("splitContactPhoneLinks", () => {
   it("extracts AU mobile, 1300/1800, landline, and +61 numbers cleanly", () => {
@@ -27,5 +27,27 @@ describe("splitContactPhoneLinks", () => {
 
   it("returns an empty array for empty input", () => {
     expect(splitContactPhoneLinks("")).toEqual([]);
+  });
+});
+
+describe("parseContactEntries", () => {
+  it("gives one entry per line with the numbers pulled out", () => {
+    expect(parseContactEntries("Alex Carter Duty Manager - 0412 345 678\nMonitoring: 1300 555 001")).toEqual([
+      { name: "Alex Carter Duty Manager", phones: [{ label: "0412 345 678", href: "tel:0412345678" }] },
+      { name: "Monitoring", phones: [{ label: "1300 555 001", href: "tel:1300555001" }] },
+    ]);
+  });
+  it("keeps a line with no number, and a bare number with no name", () => {
+    expect(parseContactEntries("Ask at reception\n0412 345 678")).toEqual([
+      { name: "Ask at reception", phones: [] },
+      { name: "", phones: [{ label: "0412 345 678", href: "tel:0412345678" }] },
+    ]);
+  });
+  it("handles two numbers on one line and empty input", () => {
+    expect(parseContactEntries("Office 03 9555 0100 / 0412 345 678")[0]).toMatchObject({
+      name: "Office",
+      phones: [{ label: "03 9555 0100" }, { label: "0412 345 678" }],
+    });
+    expect(parseContactEntries("  ")).toEqual([]);
   });
 });

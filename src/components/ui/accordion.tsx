@@ -6,15 +6,26 @@ import { cn } from "@/lib/utils"
 
 const Accordion = AccordionPrimitive.Root
 
+/**
+ * `variant="card"` draws the item as its own Card (same surface, border and
+ * radius), for a form split into collapsible sections. The default is a
+ * divider line between items.
+ */
 function AccordionItem({
   className,
+  variant = "divider",
   ref,
   ...props
-}: React.ComponentProps<typeof AccordionPrimitive.Item>) {
+}: React.ComponentProps<typeof AccordionPrimitive.Item> & { variant?: "divider" | "card" }) {
   return (
     <AccordionPrimitive.Item
       ref={ref}
-      className={cn("border-b border-gray-200 dark:border-gray-800", className)}
+      className={cn(
+        variant === "card"
+          ? "rounded-xl border border-border bg-card px-4 text-card-foreground shadow"
+          : "border-b border-border",
+        className
+      )}
       {...props}
     />
   )

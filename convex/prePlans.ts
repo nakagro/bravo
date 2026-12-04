@@ -22,6 +22,8 @@ import {
   PRE_PLAN_MAX_PAGE_ITEMS,
   PRE_PLAN_MAX_PHOTOS_PER_SECTION,
   PRE_PLAN_MAX_SPECIAL_INFO,
+  PRE_PLAN_MAX_OCCUPANT_TYPES,
+  PRE_PLAN_MAX_CONTACTS_PER_GROUP,
   accessCodeLabelValidator,
   mapAnnotationValidator,
   mapBaseLayerValidator,
@@ -44,6 +46,8 @@ import {
   type PrePlanAuditAction,
   type PrePlanChemicalRow,
   type PrePlanPageItem,
+  type PrePlanContacts,
+  type PrePlanOccupancy,
   type PrePlanPhoto,
 } from "./lib/prePlanValidators";
 
@@ -97,6 +101,8 @@ function assertValidPrePlanPayload(args: {
   address: string;
   keyItemsSummary?: string[];
   specialInfo: Array<{ text: string; highlight: boolean }>;
+  occupancy: PrePlanOccupancy;
+  contacts: PrePlanContacts;
   hazards: Array<{ product: string; quantity: string; location: string; hb76: string }>;
   firePanelPhotos: PrePlanPhoto[];
   streetViewPhotos: PrePlanPhoto[];
@@ -118,6 +124,18 @@ function assertValidPrePlanPayload(args: {
   }
   if (args.specialInfo.length > PRE_PLAN_MAX_SPECIAL_INFO) {
     throw new ConvexError(`Special info can contain at most ${PRE_PLAN_MAX_SPECIAL_INFO} entries`);
+  }
+  if ((args.occupancy.others?.length ?? 0) > PRE_PLAN_MAX_OCCUPANT_TYPES) {
+    throw new ConvexError(`Occupancy can list at most ${PRE_PLAN_MAX_OCCUPANT_TYPES} occupant types`);
+  }
+  for (const people of [
+    args.contacts.businessHoursPeople,
+    args.contacts.afterHoursPeople,
+    args.contacts.securityPeople,
+  ]) {
+    if ((people?.length ?? 0) > PRE_PLAN_MAX_CONTACTS_PER_GROUP) {
+      throw new ConvexError(`Each contact group can list at most ${PRE_PLAN_MAX_CONTACTS_PER_GROUP} people`);
+    }
   }
   if (args.hazards.length > PRE_PLAN_MAX_HAZARDS) {
     throw new ConvexError(`Hazards table can contain at most ${PRE_PLAN_MAX_HAZARDS} rows`);
