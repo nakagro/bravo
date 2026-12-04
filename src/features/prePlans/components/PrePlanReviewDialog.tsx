@@ -4,18 +4,13 @@ import { CalendarCheck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { DatePicker } from "@/components/shared/DatePicker";
+import { MemberCombobox } from "@/components/shared/MemberCombobox";
 import { ResponsiveModal } from "@/components/shared/ResponsiveModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { toastError } from "@/lib/errors";
 import { fromDateInputValue, toDateInputValue } from "../constants";
 
@@ -28,8 +23,6 @@ interface PrePlanReviewDialogProps {
   initialCheckedByUserId?: Id<"users">;
   initialCirculated?: boolean;
 }
-
-const CUSTOM_REVIEWER = "__custom__";
 
 export function PrePlanReviewDialog({
   open,
@@ -50,8 +43,11 @@ export function PrePlanReviewDialog({
 
   const [dateCheckedStr, setDateCheckedStr] = useState(todayIso);
   const [reviewDateStr, setReviewDateStr] = useState(nextYearIso);
-  const [checkedByUserId, setCheckedByUserId] = useState<string>(
-    initialCheckedByUserId ?? CUSTOM_REVIEWER,
+  const [checkedByUserId, setCheckedByUserId] = useState<Id<"users"> | null>(
+    initialCheckedByUserId ?? null,
+  );
+  const [externalReviewerName, setExternalReviewerName] = useState(
+    initialCheckedByUserId ? "" : initialCheckedByName ?? "",
   );
   const [checkedByName, setCheckedByName] = useState(initialCheckedByName ?? "");
   const [circulated, setCirculated] = useState(initialCirculated ?? true);
@@ -64,20 +60,17 @@ export function PrePlanReviewDialog({
     yearAhead.setFullYear(yearAhead.getFullYear() + 1);
     setDateCheckedStr(toDateInputValue(now));
     setReviewDateStr(toDateInputValue(yearAhead.getTime()));
-    setCheckedByUserId(initialCheckedByUserId ?? CUSTOM_REVIEWER);
+    setCheckedByUserId(initialCheckedByUserId ?? null);
+    setExternalReviewerName(initialCheckedByUserId ? "" : initialCheckedByName ?? "");
     setCheckedByName(initialCheckedByName ?? "");
     setCirculated(initialCirculated ?? true);
   }, [open, initialCheckedByName, initialCheckedByUserId, initialCirculated]);
 
-  const handleMemberSelect = (val: string) => {
-    setCheckedByUserId(val);
-    if (val !== CUSTOM_REVIEWER && reviewers) {
-      const match = reviewers.find((r) => r._id === val);
-      if (match) {
-        setCheckedByName(match.displayName.toUpperCase());
-      }
-    }
-  };
+  const memberOptions = (reviewers ?? []).map((member) => ({
+    _id: member._id,
+    name: member.displayName,
+    rank: member.rank,
+  }));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,10 +91,7 @@ export function PrePlanReviewDialog({
         id: prePlanId,
         dateChecked,
         checkedByName: checkedByName.trim(),
-        checkedByUserId:
-          checkedByUserId !== CUSTOM_REVIEWER
-            ? (checkedByUserId as Id<"users">)
-            : undefined,
+        checkedByUserId: checkedByUserId ?? undefined,
         reviewDate,
         circulated,
       });
@@ -125,28 +115,40 @@ export function PrePlanReviewDialog({
         Update the annual review stamp for {premisesName}
       </p>
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        <div className="space-y-1.5">
-          <Label htmlFor="review-member">Checked By (Member)</Label>
-          <Select value={checkedByUserId} onValueChange={handleMemberSelect}>
-            <SelectTrigger id="review-member">
-              <SelectValue placeholder="Select member or enter name" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={CUSTOM_REVIEWER}>Custom name...</SelectItem>
-              {(reviewers ?? []).map((member) => (
-                <SelectItem key={member._id} value={member._id}>
-                  {member.displayName}
-                  {member.rank ? ` (${member.rank})` : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        <MemberCombobox
+          label="Checked By (Member)"
+          options={memberOptions}
+          value={checkedByUserId}
+          onChange={(nextUserId) => {
+            setCheckedByUserId(nextUserId);
+            if (nextUserId) {
+              setExternalReviewerName("");
+              const match = reviewers?.find((r) => r._id === nextUserId);
+              if (match) {
+                setCheckedByName(match.displayName.toUpperCase());
+              }
+            } else if (!externalReviewerName) {
+              setCheckedByName("");
+            }
+          }}
+          externalName={externalReviewerName}
+          onExternalChange={(name) => {
+            setExternalReviewerName(name);
+            if (name.trim()) {
+              setCheckedByName(name.trim().toUpperCase());
+            } else if (!checkedByUserId) {
+              setCheckedByName("");
+            }
+          }}
+          placeholder="Search member or type a name..."
+          showClearButton
+        />
 
         <div className="space-y-1.5">
           <Label htmlFor="review-name">Printed Name on Stamp</Label>
           <Input
             id="review-name"
+            className="min-h-11"
             value={checkedByName}
             onChange={(e) => setCheckedByName(e.target.value)}
             placeholder="e.g. J. ELLIS"
@@ -154,30 +156,26 @@ export function PrePlanReviewDialog({
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <div className="space-y-1.5">
-            <Label htmlFor="review-checked-date">Date Checked</Label>
-            <Input
-              id="review-checked-date"
-              type="date"
+            <Label>Date Checked</Label>
+            <DatePicker
               value={dateCheckedStr}
-              onChange={(e) => setDateCheckedStr(e.target.value)}
-              required
+              onChange={setDateCheckedStr}
+              placeholder="Select date checked"
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="review-due-date">Next Review Date</Label>
-            <Input
-              id="review-due-date"
-              type="date"
+            <Label>Next Review Date</Label>
+            <DatePicker
               value={reviewDateStr}
-              onChange={(e) => setReviewDateStr(e.target.value)}
-              required
+              onChange={setReviewDateStr}
+              placeholder="Select review date"
             />
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-md border p-3">
+        <div className="flex items-center justify-between gap-3 rounded-md border p-3">
           <div>
             <Label htmlFor="review-circulated" className="text-sm font-medium">
               Circulated to Appliances / Tablet
@@ -193,16 +191,21 @@ export function PrePlanReviewDialog({
           />
         </div>
 
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
           <Button
             type="button"
             variant="outline"
             onClick={() => onOpenChange(false)}
             disabled={saving}
+            className="min-h-11 w-full sm:w-auto"
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={saving} className="gap-1.5">
+          <Button
+            type="submit"
+            disabled={saving}
+            className="min-h-11 w-full sm:w-auto gap-1.5"
+          >
             {saving ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (

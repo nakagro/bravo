@@ -3,21 +3,31 @@ import { useQuery } from "convex/react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   FileText,
+  Filter as FilterIcon,
   KeyRound,
   Map as MapIcon,
   MapPinned,
   Pencil,
   Plus,
   Printer,
-  Search,
+  X,
 } from "lucide-react";
 import { api } from "../../../../convex/_generated/api";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { InventorySearch } from "@/components/shared/InventorySearch";
+import { SortableTableHeader } from "@/components/shared/SortableTableHeader";
+import {
+  getSavedViewMode,
+  ViewModeToggle,
+  type ViewMode,
+} from "@/components/shared/ViewModeToggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -25,7 +35,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Spinner } from "@/components/ui/spinner";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -42,6 +52,15 @@ import type { PrePlanStatus, PrePlanSummary } from "../types";
 
 type StatusFilter = "all" | PrePlanStatus;
 type ReviewFilter = "all" | "overdue" | "due_soon";
+type SortField = "premisesName" | "mapRef" | "reviewDate";
+type SortDirection = "asc" | "desc";
+
+const VIEW_MODE_KEY = "prePlans-viewMode";
+
+function hasRealAlarm(alarmNumber?: string): boolean {
+  const trimmed = alarmNumber?.trim();
+  return Boolean(trimmed && trimmed.toUpperCase() !== "N/A");
+}
 
 export function PrePlansPage() {
   const navigate = useNavigate();
@@ -53,6 +72,15 @@ export function PrePlansPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [brigadeFilter, setBrigadeFilter] = useState<string>("all");
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all");
+  const [showFilters, setShowFilters] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => getSavedViewMode(VIEW_MODE_KEY));
+  const [sortConfig, setSortConfig] = useState<{
+    field: SortField;
+    direction: SortDirection;
+  }>({
+    field: "premisesName",
+    direction: "asc",
+  });
 
   // Fetch all non-filtered records once to compute counts + unique brigades cleanly,
   // while keeping filtered search responsive in real time.
@@ -68,31 +96,50 @@ export function PrePlansPage() {
 
   const counts = useMemo(() => {
     const list = allPlans ?? [];
-    let active = 0;
     let overdue = 0;
     let dueSoon = 0;
-    let draft = 0;
     for (const plan of list) {
-      if (plan.status === "active") active++;
-      if (plan.status === "draft") draft++;
       if (plan.status !== "archived") {
         const rev = getReviewState(plan.reviewDate, nowMs);
         if (rev.kind === "overdue") overdue++;
         else if (rev.kind === "due_soon") dueSoon++;
       }
     }
-    return { total: list.length, active, overdue, dueSoon, draft };
+    return { total: list.length, overdue, dueSoon };
   }, [allPlans, nowMs]);
+
+  const handleSort = (field: SortField) => {
+    setSortConfig((prev) =>
+      prev.field === field
+        ? { field, direction: prev.direction === "asc" ? "desc" : "asc" }
+        : { field, direction: "asc" },
+    );
+  };
+
+  const activeSelectFilterCount = [
+    statusFilter !== "all",
+    brigadeFilter !== "all",
+    reviewFilter !== "all",
+  ].filter(Boolean).length;
+
+  const hasActiveFilters = search.trim() !== "" || activeSelectFilterCount > 0;
+
+  const clearFilters = () => {
+    setSearch("");
+    setStatusFilter("all");
+    setBrigadeFilter("all");
+    setReviewFilter("all");
+  };
 
   const filteredPlans = useMemo(() => {
     const list = allPlans ?? [];
     const q = search.trim().toLowerCase();
 
-    return list.filter((plan: PrePlanSummary) => {
+    const filtered = list.filter((plan: PrePlanSummary) => {
       if (statusFilter !== "all") {
         if (plan.status !== statusFilter) return false;
       } else if (plan.status === "archived") {
-        // Default "All active/working" hides archived unless explicitly picked
+        // Default "Active & Drafts" hides archived unless explicitly picked
         return false;
       }
 
@@ -126,169 +173,206 @@ export function PrePlansPage() {
 
       return true;
     });
-  }, [allPlans, brigadeFilter, nowMs, reviewFilter, search, statusFilter]);
+
+    return filtered.sort((a, b) => {
+      let cmp = 0;
+      if (sortConfig.field === "premisesName") {
+        cmp = a.premisesName.localeCompare(b.premisesName);
+      } else if (sortConfig.field === "mapRef") {
+        cmp = (a.mapRef ?? "").localeCompare(b.mapRef ?? "");
+      } else if (sortConfig.field === "reviewDate") {
+        const av = a.reviewDate ?? Number.MAX_SAFE_INTEGER;
+        const bv = b.reviewDate ?? Number.MAX_SAFE_INTEGER;
+        cmp = av - bv;
+      }
+      return sortConfig.direction === "asc" ? cmp : -cmp;
+    });
+  }, [allPlans, brigadeFilter, nowMs, reviewFilter, search, sortConfig, statusFilter]);
 
   return (
     <div className="space-y-4" data-component="PrePlansPage">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Pre-Plans</h1>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white whitespace-nowrap">
+            Pre-Plans
+          </h1>
           {allPlans !== undefined && (
-            <Badge variant="secondary">
-              {filteredPlans.length} {filteredPlans.length === 1 ? "plan" : "plans"}
+            <Badge variant="secondary" className="shrink-0 whitespace-nowrap tabular-nums">
+              {filteredPlans.length}
+              <span className="hidden sm:inline sm:ml-1">
+                {filteredPlans.length === 1 ? "plan" : "plans"}
+              </span>
             </Badge>
           )}
         </div>
-        {canEdit && (
-          <Button asChild className="gap-1.5">
-            <Link to="/pre-plans/new">
-              <Plus className="h-4 w-4" />
-              New Pre-Plan
-            </Link>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <ViewModeToggle storageKey={VIEW_MODE_KEY} value={viewMode} onChange={setViewMode} />
+          {canEdit && (
+            <Button asChild size="sm" className="min-h-11 gap-1.5 px-3">
+              <Link to="/pre-plans/new">
+                <Plus className="h-4 w-4" />
+                <span className="sm:hidden">New</span>
+                <span className="hidden sm:inline">New Pre-Plan</span>
+              </Link>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Search & Filter Toolbar */}
+      <div className="space-y-2.5">
+        <div className="flex gap-2">
+          <InventorySearch
+            value={search}
+            onChange={setSearch}
+            placeholder="Search premises, address, Map Ref, alarm #..."
+            debounceMs={150}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setShowFilters(!showFilters)}
+            className="min-h-11 shrink-0 gap-1.5 px-3"
+          >
+            <FilterIcon className="h-4 w-4" />
+            <span className="hidden sm:inline">Filters</span>
+            {activeSelectFilterCount > 0 && (
+              <span className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground">
+                {activeSelectFilterCount}
+              </span>
+            )}
+            {showFilters ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
           </Button>
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={clearFilters}
+              className="min-h-11 shrink-0 px-3"
+              title="Clear filters"
+              aria-label="Clear filters"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+
+        {/* Slim review-attention quick filter strip (only when items need attention) */}
+        {(counts.overdue > 0 || counts.dueSoon > 0) && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {counts.overdue > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setReviewFilter(reviewFilter === "overdue" ? "all" : "overdue")
+                }
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium transition-colors ${
+                  reviewFilter === "overdue"
+                    ? "border-red-500 bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300"
+                    : "border-border bg-card text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-red-600 dark:text-red-400" />
+                {counts.overdue} overdue review
+              </button>
+            )}
+            {counts.dueSoon > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setReviewFilter(reviewFilter === "due_soon" ? "all" : "due_soon")
+                }
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium transition-colors ${
+                  reviewFilter === "due_soon"
+                    ? "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                    : "border-border bg-card text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {counts.dueSoon} due within 30d
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible Filter Panel */}
+        {showFilters && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg border bg-muted/30 p-3.5">
+            <div className="space-y-1.5">
+              <Label htmlFor="preplan-filter-status" className="text-xs font-medium">
+                Status
+              </Label>
+              <Select
+                value={statusFilter}
+                onValueChange={(v) => setStatusFilter(v as StatusFilter)}
+              >
+                <SelectTrigger id="preplan-filter-status" className="min-h-11 bg-background">
+                  <SelectValue placeholder="Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Active &amp; Drafts</SelectItem>
+                  <SelectItem value="active">Active</SelectItem>
+                  <SelectItem value="needs_review">Needs Review</SelectItem>
+                  <SelectItem value="draft">Draft</SelectItem>
+                  <SelectItem value="archived">Archived</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="preplan-filter-review" className="text-xs font-medium">
+                Review Schedule
+              </Label>
+              <Select
+                value={reviewFilter}
+                onValueChange={(v) => setReviewFilter(v as ReviewFilter)}
+              >
+                <SelectTrigger id="preplan-filter-review" className="min-h-11 bg-background">
+                  <SelectValue placeholder="Review status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Any Review Date</SelectItem>
+                  <SelectItem value="overdue">Overdue Only</SelectItem>
+                  <SelectItem value="due_soon">Due Within 30d</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {brigades.length > 1 && (
+              <div className="space-y-1.5">
+                <Label htmlFor="preplan-filter-brigade" className="text-xs font-medium">
+                  Brigade
+                </Label>
+                <Select value={brigadeFilter} onValueChange={setBrigadeFilter}>
+                  <SelectTrigger id="preplan-filter-brigade" className="min-h-11 bg-background">
+                    <SelectValue placeholder="Brigade" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Brigades</SelectItem>
+                    {brigades.map((b) => (
+                      <SelectItem key={b} value={b}>
+                        {b}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
-      {/* Summary Quick Filter Chips */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter("active");
-            setReviewFilter("all");
-          }}
-          className={`text-left rounded-lg border p-3 transition-colors ${
-            statusFilter === "active" && reviewFilter === "all"
-              ? "border-primary bg-primary/5"
-              : "bg-card hover:bg-accent/30"
-          }`}
-        >
-          <div className="text-xs text-muted-foreground">Active Pre-Plans</div>
-          <div className="text-2xl font-bold mt-0.5">{counts.active}</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter("all");
-            setReviewFilter(reviewFilter === "overdue" ? "all" : "overdue");
-          }}
-          className={`text-left rounded-lg border p-3 transition-colors ${
-            reviewFilter === "overdue"
-              ? "border-red-500 bg-red-50 dark:bg-red-950/30"
-              : "bg-card hover:bg-accent/30"
-          }`}
-        >
-          <div className="text-xs text-muted-foreground flex items-center gap-1">
-            <AlertTriangle className="h-3.5 w-3.5 text-red-600 dark:text-red-400" />
-            Overdue Review
-          </div>
-          <div className="text-2xl font-bold mt-0.5 text-red-600 dark:text-red-400">
-            {counts.overdue}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter("all");
-            setReviewFilter(reviewFilter === "due_soon" ? "all" : "due_soon");
-          }}
-          className={`text-left rounded-lg border p-3 transition-colors ${
-            reviewFilter === "due_soon"
-              ? "border-amber-500 bg-amber-50 dark:bg-amber-950/30"
-              : "bg-card hover:bg-accent/30"
-          }`}
-        >
-          <div className="text-xs text-muted-foreground">Due Within 30 Days</div>
-          <div className="text-2xl font-bold mt-0.5 text-amber-600 dark:text-amber-400">
-            {counts.dueSoon}
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter(statusFilter === "draft" ? "all" : "draft");
-            setReviewFilter("all");
-          }}
-          className={`text-left rounded-lg border p-3 transition-colors ${
-            statusFilter === "draft"
-              ? "border-primary bg-primary/5"
-              : "bg-card hover:bg-accent/30"
-          }`}
-        >
-          <div className="text-xs text-muted-foreground">Drafts</div>
-          <div className="text-2xl font-bold mt-0.5">{counts.draft}</div>
-        </button>
-      </div>
-
-      {/* Filters */}
-      <Card>
-        <CardContent className="p-3 flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search premises, address, Map Ref (e.g. 204 E6), alarm #, ASE #..."
-              className="pl-8 h-9"
-            />
-          </div>
-
-          <Select
-            value={statusFilter}
-            onValueChange={(v) => setStatusFilter(v as StatusFilter)}
-          >
-            <SelectTrigger className="w-full sm:w-40 h-9">
-              <SelectValue placeholder="Status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All (excl. Archived)</SelectItem>
-              <SelectItem value="active">Active</SelectItem>
-              <SelectItem value="needs_review">Needs Review</SelectItem>
-              <SelectItem value="draft">Draft</SelectItem>
-              <SelectItem value="archived">Archived</SelectItem>
-            </SelectContent>
-          </Select>
-
-          {brigades.length > 1 && (
-            <Select value={brigadeFilter} onValueChange={setBrigadeFilter}>
-              <SelectTrigger className="w-full sm:w-44 h-9">
-                <SelectValue placeholder="Brigade" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Brigades</SelectItem>
-                {brigades.map((b) => (
-                  <SelectItem key={b} value={b}>
-                    {b}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-
-          <Select
-            value={reviewFilter}
-            onValueChange={(v) => setReviewFilter(v as ReviewFilter)}
-          >
-            <SelectTrigger className="w-full sm:w-44 h-9">
-              <SelectValue placeholder="Review status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Any Review Date</SelectItem>
-              <SelectItem value="overdue">Overdue Only</SelectItem>
-              <SelectItem value="due_soon">Due Within 30d</SelectItem>
-            </SelectContent>
-          </Select>
-        </CardContent>
-      </Card>
-
       {/* Loading / Empty / List */}
       {allPlans === undefined ? (
-        <div className="flex justify-center py-12">
-          <Spinner className="size-8 text-muted-foreground" />
+        <div className="space-y-2.5" aria-label="Loading pre-plans">
+          <Skeleton className="h-24 w-full rounded-lg" />
+          <Skeleton className="h-24 w-full rounded-lg" />
+          <Skeleton className="h-24 w-full rounded-lg" />
         </div>
       ) : filteredPlans.length === 0 ? (
         <EmptyState
@@ -301,94 +385,125 @@ export function PrePlansPage() {
           }
           action={
             canEdit && counts.total === 0 ? (
-              <Button asChild className="gap-1.5">
+              <Button asChild className="min-h-11 gap-1.5">
                 <Link to="/pre-plans/new">
                   <Plus className="h-4 w-4" />
                   Create Pre-Plan
                 </Link>
               </Button>
+            ) : hasActiveFilters ? (
+              <Button type="button" variant="outline" className="min-h-11" onClick={clearFilters}>
+                Clear filters
+              </Button>
             ) : undefined
           }
         />
-      ) : (
-        <>
-          {/* Mobile / Tablet Card List */}
-          <div className="grid grid-cols-1 gap-2.5 md:hidden">
-            {filteredPlans.map((plan) => {
-              const review = getReviewState(plan.reviewDate, nowMs);
-              const statusMeta = PRE_PLAN_STATUS_META[plan.status];
-              return (
-                <Card
-                  key={plan._id}
-                  className="cursor-pointer hover:border-primary/40 transition-colors"
-                  onClick={() => navigate(`/pre-plans/${plan._id}`)}
-                >
-                  <CardContent className="p-3.5 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-sm leading-snug">
-                          {plan.premisesName}
-                        </div>
-                        <div className="text-xs text-muted-foreground mt-0.5">
-                          {plan.address}
-                        </div>
+      ) : viewMode === "cards" ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {filteredPlans.map((plan) => {
+            const review = getReviewState(plan.reviewDate, nowMs);
+            const statusMeta = PRE_PLAN_STATUS_META[plan.status];
+            const peg = plan.linkedKeyPeg || plan.keyPegLabel;
+            const showAlarm = hasRealAlarm(plan.alarmNumber);
+            return (
+              <Card
+                key={plan._id}
+                className="cursor-pointer hover:border-primary/40 transition-colors"
+                onClick={() => navigate(`/pre-plans/${plan._id}`)}
+              >
+                <CardContent className="p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm leading-snug">
+                        {plan.premisesName}
                       </div>
-                      {plan.mapRef && (
-                        <Badge variant="outline" className="font-mono shrink-0">
-                          {plan.mapRef}
-                        </Badge>
-                      )}
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        {plan.address}
+                      </div>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
-                      <Badge tone={review.tone}>{review.label}</Badge>
-                      <Badge
-                        className={
-                          plan.hasKeys
-                            ? "bg-red-600 text-white border-transparent"
-                            : "bg-muted text-muted-foreground border-transparent"
-                        }
-                      >
-                        <KeyRound className="h-3 w-3 mr-1" />
-                        Keys: {plan.hasKeys ? "Y" : "N"}
+                    {plan.mapRef && (
+                      <Badge variant="outline" className="font-mono shrink-0 whitespace-nowrap">
+                        {plan.mapRef}
                       </Badge>
-                      {plan.alarmNumber && (
-                        <Badge variant="outline" className="text-red-700 dark:text-red-400">
-                          {plan.alarmNumber}
-                        </Badge>
-                      )}
-                      {plan.hasMap && (
-                        <Badge variant="secondary" className="gap-1">
-                          <MapIcon className="h-3 w-3" />
-                          Map
-                        </Badge>
-                      )}
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
+                    )}
+                  </div>
 
-          {/* Desktop Table */}
-          <Card className="hidden md:block overflow-hidden">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {plan.status !== "active" && (
+                      <Badge tone={statusMeta.tone} className="whitespace-nowrap">
+                        {statusMeta.label}
+                      </Badge>
+                    )}
+                    <Badge tone={review.tone} className="whitespace-nowrap">
+                      {review.label}
+                    </Badge>
+                    {plan.hasKeys && (
+                      <Badge className="bg-red-600 text-white border-transparent whitespace-nowrap">
+                        <KeyRound className="h-3 w-3 mr-1" />
+                        Keys{peg ? ` · ${peg}` : ""}
+                      </Badge>
+                    )}
+                    {showAlarm && (
+                      <Badge
+                        variant="outline"
+                        className="text-red-700 dark:text-red-400 whitespace-nowrap"
+                      >
+                        {plan.alarmNumber}
+                      </Badge>
+                    )}
+                    {plan.hasMap && (
+                      <Badge variant="secondary" className="gap-1 whitespace-nowrap">
+                        <MapIcon className="h-3 w-3" />
+                        Map
+                      </Badge>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      ) : (
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Premises</TableHead>
-                  <TableHead className="w-24">Map Ref</TableHead>
-                  <TableHead className="w-28">Alarm / Keys</TableHead>
-                  <TableHead className="w-36">Type</TableHead>
-                  <TableHead className="w-28">Pack</TableHead>
-                  <TableHead className="w-36">Review</TableHead>
-                  <TableHead className="w-28 text-right">Actions</TableHead>
+                  <SortableTableHeader
+                    field="premisesName"
+                    label="Premises"
+                    currentField={sortConfig.field}
+                    direction={sortConfig.direction}
+                    onSort={handleSort}
+                  />
+                  <SortableTableHeader
+                    field="mapRef"
+                    label="Map Ref"
+                    currentField={sortConfig.field}
+                    direction={sortConfig.direction}
+                    onSort={handleSort}
+                    className="w-28"
+                  />
+                  <TableHead className="w-32">Alarm / Keys</TableHead>
+                  <TableHead className="w-40">Type</TableHead>
+                  <TableHead className="w-24">Pack</TableHead>
+                  <SortableTableHeader
+                    field="reviewDate"
+                    label="Review"
+                    currentField={sortConfig.field}
+                    direction={sortConfig.direction}
+                    onSort={handleSort}
+                    className="w-36"
+                  />
+                  <TableHead className="w-24 text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredPlans.map((plan) => {
                   const review = getReviewState(plan.reviewDate, nowMs);
                   const statusMeta = PRE_PLAN_STATUS_META[plan.status];
+                  const peg = plan.linkedKeyPeg || plan.keyPegLabel || "";
+                  const alarmPresent = hasRealAlarm(plan.alarmNumber);
                   return (
                     <TableRow
                       key={plan._id}
@@ -399,7 +514,7 @@ export function PrePlansPage() {
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-sm">{plan.premisesName}</span>
                           {plan.status !== "active" && (
-                            <Badge tone={statusMeta.tone} className="text-[10px]">
+                            <Badge tone={statusMeta.tone} className="text-[10px] whitespace-nowrap">
                               {statusMeta.label}
                             </Badge>
                           )}
@@ -408,7 +523,7 @@ export function PrePlansPage() {
                       </TableCell>
                       <TableCell>
                         {plan.mapRef ? (
-                          <Badge variant="outline" className="font-mono">
+                          <Badge variant="outline" className="font-mono whitespace-nowrap">
                             {plan.mapRef}
                           </Badge>
                         ) : (
@@ -417,26 +532,32 @@ export function PrePlansPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-col gap-1">
-                          <span className="text-xs font-semibold text-red-700 dark:text-red-400">
+                          <span
+                            className={
+                              alarmPresent
+                                ? "text-xs font-semibold text-red-700 dark:text-red-400"
+                                : "text-xs text-muted-foreground"
+                            }
+                          >
                             {plan.alarmNumber || "N/A"}
                           </span>
-                          <span className="inline-flex items-center gap-1 text-[11px]">
-                            <span
-                              className={`inline-flex items-center justify-center rounded px-1.5 font-bold text-white ${
-                                plan.hasKeys ? "bg-red-600" : "bg-neutral-500"
-                              }`}
-                            >
-                              {plan.hasKeys ? "Y" : "N"}
+                          {plan.hasKeys ? (
+                            <span className="inline-flex items-center gap-1 text-[11px]">
+                              <span className="inline-flex items-center justify-center rounded bg-red-600 px-1.5 font-bold text-white">
+                                Y
+                              </span>
+                              {peg}
                             </span>
-                            {plan.linkedKeyPeg || plan.keyPegLabel || ""}
-                          </span>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">No keys</span>
+                          )}
                         </div>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {plan.businessType || "-"}
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap">
                           {plan.hasMap && (
                             <span
                               className="inline-flex items-center gap-0.5 text-blue-600 dark:text-blue-400"
@@ -445,14 +566,16 @@ export function PrePlansPage() {
                               <MapIcon className="h-3.5 w-3.5" />
                             </span>
                           )}
-                          <span className="inline-flex items-center gap-0.5">
+                          <span className="inline-flex items-center gap-0.5 tabular-nums">
                             <FileText className="h-3.5 w-3.5" />
                             {1 + (plan.hasMap ? 1 : 0) + plan.pageCount}p
                           </span>
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge tone={review.tone}>{review.label}</Badge>
+                        <Badge tone={review.tone} className="whitespace-nowrap">
+                          {review.label}
+                        </Badge>
                       </TableCell>
                       <TableCell
                         className="text-right"
@@ -490,8 +613,8 @@ export function PrePlansPage() {
                 })}
               </TableBody>
             </Table>
-          </Card>
-        </>
+          </div>
+        </Card>
       )}
     </div>
   );

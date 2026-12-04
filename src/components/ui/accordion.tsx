@@ -45,14 +45,22 @@ function AccordionTrigger({
 
 function AccordionContent({
   className,
+  allowOverflow = false,
   children,
   ref,
   ...props
-}: React.ComponentProps<typeof AccordionPrimitive.Content>) {
+}: React.ComponentProps<typeof AccordionPrimitive.Content> & {
+  allowOverflow?: boolean;
+}) {
   return (
     <AccordionPrimitive.Content
       ref={ref}
-      className="overflow-hidden text-sm data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down"
+      className={cn(
+        "text-sm data-[state=closed]:overflow-hidden data-[state=closed]:animate-accordion-up",
+        allowOverflow
+          ? "data-[state=open]:overflow-visible"
+          : "overflow-hidden data-[state=open]:animate-accordion-down",
+      )}
       {...props}
     >
       <div className={cn("pb-4 pt-0", className)}>{children}</div>

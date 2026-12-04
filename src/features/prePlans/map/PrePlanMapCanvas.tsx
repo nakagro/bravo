@@ -16,11 +16,11 @@ import {
   Check,
   Compass,
   Crosshair,
-  Layers,
   Loader2,
   MapPin,
   MousePointer,
   PenLine,
+  Pencil,
   Pentagon,
   RotateCcw,
   RotateCw,
@@ -32,6 +32,7 @@ import {
 import { toast } from "sonner";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { SegmentedTabs } from "@/components/shared/SegmentedTabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -88,9 +89,17 @@ interface PrePlanMapCanvasProps {
   premisesName: string;
   address: string;
   initialMap: PrePlanMapData | null;
+  canEdit?: boolean;
   mode: "view" | "edit";
+  onModeChange?: (mode: "view" | "edit") => void;
   onSaved?: () => void;
 }
+
+const BASE_LAYER_SEGMENTS: Array<{ key: MapBaseLayer; label: string }> = [
+  { key: "hybrid", label: "Hybrid" },
+  { key: "satellite", label: "Satellite" },
+  { key: "street", label: "Street" },
+];
 
 const SOURCE_POLYGONS = "preplan-polygons";
 const SOURCE_LINES = "preplan-lines";
@@ -176,7 +185,9 @@ export function PrePlanMapCanvas({
   premisesName,
   address,
   initialMap,
+  canEdit = false,
   mode,
+  onModeChange,
   onSaved,
 }: PrePlanMapCanvasProps) {
   const searchAddress = useAction(api.prePlans.searchAddress);
@@ -728,75 +739,91 @@ export function PrePlanMapCanvas({
 
   return (
     <div className="space-y-4">
-      {/* Top Bar: Basemap, Fit, Bearing & Address Jump */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground px-1">
-            <Layers className="h-3.5 w-3.5" />
-            Layer:
-          </span>
-          {(["hybrid", "satellite", "street"] as const).map((layer) => (
-            <Button
-              key={layer}
-              type="button"
-              size="sm"
-              variant={baseLayer === layer ? "default" : "outline"}
-              className="h-7 px-2.5 text-xs capitalize"
-              onClick={() => setBaseLayer(layer)}
-            >
-              {layer}
-            </Button>
-          ))}
-          {annotations.length > 0 && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 px-2.5 text-xs gap-1"
-              onClick={handleFitAnnotations}
-            >
-              <Crosshair className="h-3.5 w-3.5" />
-              Fit Pins
-            </Button>
-          )}
-        </div>
+      {/* Top Bar: Basemap Segmented Control, Fit, Bearing & Edit Mode */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SegmentedTabs
+          segments={BASE_LAYER_SEGMENTS}
+          value={baseLayer}
+          onChange={setBaseLayer}
+          ariaLabel="Map base layer"
+          className="w-full sm:w-auto sm:min-w-[240px]"
+        />
 
-        {mode === "edit" && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 px-2 text-xs"
-              onClick={() => rotateBy(-15)}
-              title="Rotate 15 degrees counter-clockwise"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 px-2 text-xs gap-1"
-              onClick={() => mapRef.current?.easeTo({ bearing: 0, duration: 200 })}
-              title="Reset North up"
-            >
-              <Compass className="h-3.5 w-3.5" />
-              {viewport.bearing}°
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 px-2 text-xs"
-              onClick={() => rotateBy(15)}
-              title="Rotate 15 degrees clockwise"
-            >
-              <RotateCw className="h-3.5 w-3.5" />
-            </Button>
-            <Badge variant="outline" className="text-[11px] font-mono">
-              z{viewport.zoom.toFixed(1)}
-            </Badge>
+        {(annotations.length > 0 || mode === "edit" || (canEdit && onModeChange)) && (
+          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto justify-end">
+            {annotations.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="min-h-10 sm:min-h-9 px-2.5 text-xs gap-1"
+                onClick={handleFitAnnotations}
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+                Fit Pins
+              </Button>
+            )}
+
+            {mode === "edit" && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="min-h-10 sm:min-h-9 px-2 text-xs"
+                  onClick={() => rotateBy(-15)}
+                  title="Rotate 15 degrees counter-clockwise"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="min-h-10 sm:min-h-9 px-2 text-xs gap-1"
+                  onClick={() => mapRef.current?.easeTo({ bearing: 0, duration: 200 })}
+                  title="Reset North up"
+                >
+                  <Compass className="h-3.5 w-3.5" />
+                  {viewport.bearing}°
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="min-h-10 sm:min-h-9 px-2 text-xs"
+                  onClick={() => rotateBy(15)}
+                  title="Rotate 15 degrees clockwise"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                </Button>
+                <Badge variant="outline" className="text-[11px] font-mono">
+                  z{viewport.zoom.toFixed(1)}
+                </Badge>
+              </>
+            )}
+
+            {canEdit && onModeChange && (
+              <Button
+                type="button"
+                size="sm"
+                variant={mode === "edit" ? "secondary" : "outline"}
+                className="min-h-10 sm:min-h-9 px-3 text-xs gap-1.5"
+                onClick={() => onModeChange(mode === "edit" ? "view" : "edit")}
+              >
+                {mode === "edit" ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    Done
+                  </>
+                ) : (
+                  <>
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit Map
+                  </>
+                )}
+              </Button>
+            )}
           </div>
         )}
       </div>

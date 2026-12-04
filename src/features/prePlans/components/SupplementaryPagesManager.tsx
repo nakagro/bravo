@@ -3,6 +3,7 @@ import { useMutation } from "convex/react";
 import {
   ArrowDown,
   ArrowUp,
+  EllipsisVertical,
   FlaskConical,
   Image as ImageIcon,
   Loader2,
@@ -16,10 +17,17 @@ import { toast } from "sonner";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { EmptyState } from "@/components/shared/EmptyState";
 import { ResponsiveModal } from "@/components/shared/ResponsiveModal";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -227,7 +235,7 @@ export function SupplementaryPagesManager({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <h3 className="text-base font-semibold">
             Supplementary A3 Sheets ({pages.length})
           </h3>
@@ -236,7 +244,12 @@ export function SupplementaryPagesManager({
           </p>
         </div>
         {canEdit && (
-          <Button type="button" size="sm" onClick={openCreateModal} className="gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            onClick={openCreateModal}
+            className="min-h-10 gap-1.5"
+          >
             <Plus className="h-4 w-4" />
             Add A3 Sheet
           </Button>
@@ -244,84 +257,134 @@ export function SupplementaryPagesManager({
       </div>
 
       {pages.length === 0 ? (
-        <Card>
-          <CardContent className="py-10 text-center space-y-3">
-            <ImageIcon className="h-10 w-10 mx-auto text-muted-foreground/50" />
-            <div>
-              <p className="font-medium text-sm">No supplementary sheets yet</p>
-              <p className="text-xs text-muted-foreground mt-1">
-                Add evacuation floor plans, hydrant/booster photo grids, or chemical manifests to build the full A3 truck folder pack.
-              </p>
-            </div>
-            {canEdit && (
-              <Button type="button" variant="outline" size="sm" onClick={openCreateModal}>
+        <EmptyState
+          icon={<ImageIcon />}
+          title="No extra sheets yet"
+          description="Add evacuation floor plans, hydrant/booster photo grids, or chemical manifests to build the full A3 truck folder pack."
+          action={
+            canEdit ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11 gap-1.5"
+                onClick={openCreateModal}
+              >
+                <Plus className="h-4 w-4" />
                 Add First Sheet
               </Button>
-            )}
-          </CardContent>
-        </Card>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="space-y-3">
           {pages.map((page, index) => (
             <Card key={page._id}>
-              <CardHeader className="py-3 px-4 flex flex-row items-center justify-between gap-2 space-y-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Badge variant="outline" className="shrink-0">
-                    Sheet {index + 1}
-                  </Badge>
-                  <CardTitle className="text-sm font-semibold truncate">
-                    {page.title || "Untitled Supplementary Sheet"}
-                  </CardTitle>
-                  <Badge variant="secondary" className="text-[11px] shrink-0">
+              <CardHeader className="py-3 px-4 flex flex-row items-start justify-between gap-2 space-y-0">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-xs font-semibold text-muted-foreground shrink-0">
+                      Sheet {index + 1}
+                    </span>
+                    <CardTitle className="text-sm font-semibold truncate">
+                      {page.title || "Untitled Sheet"}
+                    </CardTitle>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
                     {PAGE_LAYOUT_LABELS[page.layout].label}
-                  </Badge>
+                  </p>
                 </div>
 
                 {canEdit && (
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 w-7 p-0"
-                      disabled={index === 0}
-                      onClick={() => void handleMove(index, -1)}
-                      title="Move earlier"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 w-7 p-0"
-                      disabled={index === pages.length - 1}
-                      onClick={() => void handleMove(index, 1)}
-                      title="Move later"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 px-2 text-xs gap-1"
-                      onClick={() => openEditModal(page)}
-                    >
-                      <Pencil className="h-3 w-3" />
-                      Edit
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 w-7 p-0 text-destructive hover:text-destructive"
-                      onClick={() => setDeletingPage(page)}
-                      title="Delete sheet"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
+                  <>
+                    {/* Compact overflow menu on mobile to avoid overlapping the title/layout */}
+                    <div className="sm:hidden shrink-0">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-label={`Actions for Sheet ${index + 1}`}
+                        >
+                          <EllipsisVertical className="h-4 w-4" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuItem
+                            disabled={index === 0}
+                            onSelect={() => void handleMove(index, -1)}
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                            Move earlier
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={index === pages.length - 1}
+                            onSelect={() => void handleMove(index, 1)}
+                          >
+                            <ArrowDown className="h-4 w-4" />
+                            Move later
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => openEditModal(page)}>
+                            <Pencil className="h-4 w-4" />
+                            Edit sheet
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onSelect={() => setDeletingPage(page)}
+                            className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            Delete sheet
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+
+                    {/* Inline actions on sm+ */}
+                    <div className="hidden sm:flex items-center gap-1 shrink-0">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 w-8 p-0"
+                        disabled={index === 0}
+                        onClick={() => void handleMove(index, -1)}
+                        title="Move earlier"
+                        aria-label={`Move Sheet ${index + 1} earlier`}
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 w-8 p-0"
+                        disabled={index === pages.length - 1}
+                        onClick={() => void handleMove(index, 1)}
+                        title="Move later"
+                        aria-label={`Move Sheet ${index + 1} later`}
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 px-2.5 text-xs gap-1"
+                        onClick={() => openEditModal(page)}
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                        onClick={() => setDeletingPage(page)}
+                        title="Delete sheet"
+                        aria-label={`Delete Sheet ${index + 1}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </>
                 )}
               </CardHeader>
 
@@ -330,13 +393,19 @@ export function SupplementaryPagesManager({
                   page.chemicals &&
                   page.chemicals.length > 0 && (
                     <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-                      <FlaskConical className="h-3.5 w-3.5 text-amber-600" />
+                      <FlaskConical className="h-3.5 w-3.5 text-muted-foreground" />
                       <span>{page.chemicals.length} hazardous chemical manifest rows</span>
                     </div>
                   )}
 
                 {page.items.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                  <div
+                    className={`grid gap-2.5 ${
+                      page.items.length === 1
+                        ? "grid-cols-1"
+                        : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4"
+                    }`}
+                  >
                     {page.items.map((item) => (
                       <div
                         key={item.id}
@@ -346,7 +415,9 @@ export function SupplementaryPagesManager({
                           <img
                             src={item.url}
                             alt={item.caption || page.title}
-                            className="h-28 w-full object-contain rounded bg-white"
+                            className={`w-full object-contain rounded bg-white ${
+                              page.items.length === 1 ? "h-48 sm:h-56" : "h-28"
+                            }`}
                           />
                         ) : (
                           <div className="h-28 w-full flex items-center justify-center text-xs text-muted-foreground">
@@ -608,16 +679,21 @@ export function SupplementaryPagesManager({
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
             <Button
               type="button"
               variant="outline"
               onClick={() => setModalOpen(false)}
               disabled={saving}
+              className="min-h-11 w-full sm:w-auto"
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={saving || uploading}>
+            <Button
+              type="submit"
+              disabled={saving || uploading}
+              className="min-h-11 w-full sm:w-auto"
+            >
               {saving ? "Saving..." : editingPageId ? "Save Changes" : "Add Sheet"}
             </Button>
           </div>

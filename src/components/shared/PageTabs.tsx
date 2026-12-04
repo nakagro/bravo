@@ -14,15 +14,32 @@ interface PageTabsProps {
 }
 
 export function PageTabs({ tabs, activeTab, onChange, ariaLabel = "Page tabs" }: PageTabsProps) {
+  const navRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0 });
+  const tabsSignature = tabs.map((t) => `${t.key}:${t.label}`).join("|");
 
   useEffect(() => {
+    const updateIndicator = () => {
+      const el = tabRefs.current[activeTab];
+      if (el) {
+        setIndicatorStyle({ left: el.offsetLeft, width: el.offsetWidth });
+      }
+    };
+
+    updateIndicator();
+
     const el = tabRefs.current[activeTab];
-    if (el) {
-      setIndicatorStyle({ left: el.offsetLeft, width: el.offsetWidth });
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
     }
-  }, [activeTab]);
+
+    const navEl = navRef.current;
+    if (!navEl || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateIndicator);
+    observer.observe(navEl);
+    return () => observer.disconnect();
+  }, [activeTab, tabsSignature]);
 
   const handleKeyDown = (event: React.KeyboardEvent, index: number) => {
     let nextIndex: number;
@@ -49,11 +66,12 @@ export function PageTabs({ tabs, activeTab, onChange, ariaLabel = "Page tabs" }:
   };
 
   return (
-    <div className="border-b border-gray-200 dark:border-gray-700 relative">
+    <div className="border-b border-gray-200 dark:border-gray-700">
       <nav
+        ref={navRef}
         role="tablist"
         aria-label={ariaLabel}
-        className="flex flex-wrap gap-x-2 sm:gap-x-4 -mb-px relative"
+        className="relative -mb-px flex flex-nowrap gap-x-1 overflow-x-auto pt-1.5 pr-2 sm:gap-x-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tabs.map((tab, index) => (
           <button
@@ -68,7 +86,7 @@ export function PageTabs({ tabs, activeTab, onChange, ariaLabel = "Page tabs" }:
             tabIndex={activeTab === tab.key ? 0 : -1}
             onClick={() => onChange(tab.key)}
             onKeyDown={(e) => handleKeyDown(e, index)}
-            className={`relative py-2 px-2 sm:px-3 min-h-[44px] text-sm transition-colors whitespace-nowrap ${
+            className={`relative shrink-0 py-2 px-2 sm:px-3 min-h-[44px] text-sm transition-colors whitespace-nowrap ${
               activeTab === tab.key
                 ? "text-red-600 dark:text-red-400 font-bold"
                 : "text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 font-medium"
@@ -85,15 +103,16 @@ export function PageTabs({ tabs, activeTab, onChange, ariaLabel = "Page tabs" }:
             )}
           </button>
         ))}
+        {/* Animated indicator kept inside scrollable nav so it aligns with its active tab */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 h-0.5 bg-red-500 dark:bg-red-400 transition-all duration-300 ease-out"
+          style={{
+            left: `${indicatorStyle.left}px`,
+            width: `${indicatorStyle.width}px`,
+          }}
+        />
       </nav>
-      {/* Animated indicator */}
-      <div
-        className="absolute bottom-0 h-0.5 bg-red-500 dark:bg-red-400 transition-all duration-300 ease-out"
-        style={{
-          left: `${indicatorStyle.left}px`,
-          width: `${indicatorStyle.width}px`,
-        }}
-      />
     </div>
   );
 }
