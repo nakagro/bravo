@@ -1,5 +1,10 @@
 # Changelog
 
+## [2026.12.04]
+
+- Pre-Plans: A new Pre-Plans module keeps each site's pre-plan, tactical map and printable A3 pack in BRAVO.
+- Pre-Plans: Site contacts show as call buttons on a phone.
+
 ## [2026.11.24]
 
 - Access Control: The page is redesigned for phones, one station at a time with its alarm state up front.
