@@ -111,7 +111,7 @@ export const HamburgerMenu = () => {
         >
           <span className="relative">
             <AnimatedHamburger isOpen={isOpen} />
-            <SeasonalHat className="left-auto -right-3 -top-4 rotate-[18deg]" />
+            <SeasonalHat className="left-auto -right-1.5 -top-3 rotate-[18deg]" />
           </span>
         </Button>
       </SheetTrigger>
