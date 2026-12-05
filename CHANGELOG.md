@@ -4,6 +4,7 @@
 
 - Access Control: A roller door with a remote close can now be closed from BRAVO.
 - Access Control: Members can open the station with one tap from an iOS Shortcut.
+- Pre-Plans: A new Neighbouring brigades tab holds the plans other brigades send us, in a section for each brigade.
 
 ## [2026.12.04]
 

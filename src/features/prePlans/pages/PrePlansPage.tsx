@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "convex/react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ChevronDown,
   ChevronUp,
@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { api } from "../../../../convex/_generated/api";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { PageTabs } from "@/components/shared/PageTabs";
 import { InventorySearch } from "@/components/shared/InventorySearch";
 import { SortableTableHeader } from "@/components/shared/SortableTableHeader";
 import {
@@ -49,6 +50,7 @@ import {
   type StatusTone,
 } from "@/lib/statusTone";
 import { cn } from "@/lib/utils";
+import { NeighbouringBrigadesTab } from "../components/NeighbouringBrigadesTab";
 import { getReviewState, PRE_PLAN_STATUS_META } from "../constants";
 import type { PrePlanStatus, PrePlanSummary } from "../types";
 import { getReviewNotice, toDisplayCase, type ReviewNotice } from "../utils/display";
@@ -60,10 +62,36 @@ type SortDirection = "asc" | "desc";
 
 const VIEW_MODE_KEY = "prePlans-viewMode";
 
+const PRE_PLAN_TABS = [
+  { key: "ours", label: "Our plans" },
+  { key: "neighbours", label: "Neighbouring brigades" },
+];
+
 export function PrePlansPage() {
   const navigate = useNavigate();
   const moduleAccess = useQuery(api.modules.getAllModuleAccess);
   const canEdit = moduleAccess?.prePlansAdmin === true;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get("tab") === "neighbours" ? "neighbours" : "ours";
+  const handleTabChange = (tab: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (tab === "ours") next.delete("tab");
+        else next.set("tab", tab);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+  const tabs = (
+    <PageTabs
+      tabs={PRE_PLAN_TABS}
+      activeTab={activeTab}
+      onChange={handleTabChange}
+      ariaLabel="Pre-plan tabs"
+    />
+  );
 
   const [nowMs] = useState(() => Date.now());
   const [search, setSearch] = useState("");
@@ -185,6 +213,16 @@ export function PrePlansPage() {
     });
   }, [allPlans, brigadeFilter, nowMs, reviewFilter, search, sortConfig, statusFilter]);
 
+  if (activeTab === "neighbours") {
+    return (
+      <div className="space-y-4" data-component="PrePlansPage">
+        <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">Pre-Plans</h1>
+        {tabs}
+        <NeighbouringBrigadesTab canEdit={canEdit} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4" data-component="PrePlansPage">
       {/* Header */}
@@ -216,6 +254,8 @@ export function PrePlansPage() {
           )}
         </div>
       </div>
+
+      {tabs}
 
       {/* Search & Filter Toolbar */}
       <div className="space-y-2.5">

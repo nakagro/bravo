@@ -2115,6 +2115,28 @@ const applicationTables = {
   })
     .index("by_prePlanId_and_createdAt", ["prePlanId", "createdAt"])
     .index("by_createdAt", ["createdAt"]),
+
+  // Pre-Plans "Neighbouring brigades": receive-only document sections (never edited in-app)
+  prePlanNeighbourSections: defineTable({
+    name: v.string(),
+    nameKey: v.string(),
+    createdBy: v.id("users"),
+    createdAt: v.number(),
+  }).index("by_nameKey", ["nameKey"]),
+
+  prePlanNeighbourDocs: defineTable({
+    sectionId: v.id("prePlanNeighbourSections"),
+    title: v.string(),
+    notes: v.optional(v.string()),
+    fileName: v.string(),
+    contentType: v.string(),
+    size: v.number(),
+    storageId: v.id("_storage"),
+    receivedAt: v.number(),
+    uploadedBy: v.id("users"),
+    uploadedByName: v.string(),
+    uploadedAt: v.number(),
+  }).index("by_sectionId_and_receivedAt", ["sectionId", "receivedAt"]),
 };
 
 export default defineSchema({
