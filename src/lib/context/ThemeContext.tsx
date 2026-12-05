@@ -1,8 +1,21 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, ReactNode } from 'react';
+import { getAppEnvironment } from '@/utils/environment';
+import { SEASONAL_STORAGE_KEY, resolveSeason, type SeasonId } from '@/lib/seasonal';
+
+function readSeasonalSetting(): string | null {
+  try {
+    return localStorage.getItem(SEASONAL_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
 type ThemeContextType = {
   darkMode: boolean;
   toggleDarkMode: () => void;
+  seasonalOn: boolean;
+  setSeasonalOn: (on: boolean) => void;
+  season: SeasonId | null;
 };
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -57,11 +70,40 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setDarkMode(!darkMode);
   };
 
+  // Seasonal touches (e.g. a Santa hat in December), on unless switched off on this device.
+  const [seasonalOn, setSeasonalOnState] = useState(() => readSeasonalSetting() !== 'off');
+  const [season] = useState<SeasonId | null>(() =>
+    typeof window === 'undefined'
+      ? null
+      : resolveSeason({
+          date: new Date(),
+          stored: null,
+          search: window.location.search,
+          production: getAppEnvironment() === 'production',
+        }),
+  );
+  const setSeasonalOn = useCallback((on: boolean) => {
+    try {
+      if (on) localStorage.removeItem(SEASONAL_STORAGE_KEY);
+      else localStorage.setItem(SEASONAL_STORAGE_KEY, 'off');
+    } catch {
+      // Private mode: the choice lasts until the page reloads.
+    }
+    setSeasonalOnState(on);
+  }, []);
+
   return (
-    <ThemeContext.Provider value={{ darkMode, toggleDarkMode }}>
+    <ThemeContext.Provider
+      value={{ darkMode, toggleDarkMode, seasonalOn, setSeasonalOn, season: seasonalOn ? season : null }}
+    >
       {children}
     </ThemeContext.Provider>
   );
+}
+
+/** The season whose decorations should show, or null. Safe outside the provider. */
+export function useSeason(): SeasonId | null {
+  return useContext(ThemeContext)?.season ?? null;
 }
 
 export function useTheme() {

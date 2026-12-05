@@ -13,6 +13,7 @@ import {
   TestEmailButton,
   ForceUpdateButton
 } from "../features/userSettings/components";
+import { SeasonalToggle } from "@/components/seasonal/SeasonalToggle";
 
 export function UserSettingsPage() {
   // Fetch the current user's data
@@ -49,6 +50,13 @@ export function UserSettingsPage() {
       </div>
       
       <div className="grid grid-cols-1 gap-6">
+        <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6 transition-colors duration-200">
+          <h2 className="text-xl font-semibold text-gray-800 dark:text-gray-200 pb-2 border-b border-gray-200 dark:border-gray-700">
+            Appearance
+          </h2>
+          <SeasonalToggle />
+        </div>
+
         {/* Member Details Section */}
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6 transition-colors duration-200">
           <UserDetailsCard 

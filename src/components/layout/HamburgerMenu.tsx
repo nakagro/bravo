@@ -8,6 +8,7 @@ import { Cog, LogOut, RefreshCw, ShieldAlert } from "lucide-react";
 import { usePWAUpdate } from "@/hooks/usePWAUpdate";
 
 import { Button } from "@/components/ui/button";
+import { SeasonalHat } from "@/components/seasonal/SeasonalHat";
 import {
   Sheet,
   SheetClose,
@@ -108,7 +109,10 @@ export const HamburgerMenu = () => {
             }`}
           aria-label="Menu"
         >
-          <AnimatedHamburger isOpen={isOpen} />
+          <span className="relative">
+            <AnimatedHamburger isOpen={isOpen} />
+            <SeasonalHat />
+          </span>
         </Button>
       </SheetTrigger>
       <SheetContent
