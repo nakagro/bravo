@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ResponsiveModal } from "@/components/shared/ResponsiveModal";
+import { Spinner } from "@/components/ui/spinner";
 import { convexHttpBaseUrl } from "@/lib/convexHttpUrl";
 import { formatDateTime } from "@/lib/dateFormat";
 import { toastError } from "@/lib/errors";
@@ -20,6 +21,11 @@ interface PhoneShortcutsProps {
 }
 
 function copy(text: string, what: string) {
+  // No clipboard on an insecure origin (e.g. the LAN workshop over http).
+  if (!navigator.clipboard) {
+    toast.error(`Could not copy ${what.toLowerCase()}`);
+    return;
+  }
   navigator.clipboard.writeText(text).then(
     () => toast.success(`${what} copied`),
     () => toast.error(`Could not copy ${what.toLowerCase()}`),
@@ -37,6 +43,7 @@ export function PhoneShortcuts({ open, onClose, sites }: PhoneShortcutsProps) {
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
 
   const endpoint = `${convexHttpBaseUrl()}/api/shortcuts/access`;
   const scenes = sites.flatMap((site) =>
@@ -49,6 +56,7 @@ export function PhoneShortcuts({ open, onClose, sites }: PhoneShortcutsProps) {
       setToken(await generate({}));
     } catch (err) {
       toastError(err, "Could not make a shortcut token");
+      throw err;
     } finally {
       setBusy(false);
     }
@@ -107,9 +115,15 @@ export function PhoneShortcuts({ open, onClose, sites }: PhoneShortcutsProps) {
                       )}
                     </div>
                     {scene.blockedReason && <p className="text-xs text-muted-foreground">{scene.blockedReason}</p>}
+                    <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                      <span className="text-muted-foreground">site</span>
+                      <code>{site.id}</code>
+                      <span className="text-muted-foreground">scene</span>
+                      <code>{scene.id}</code>
+                    </div>
                     <Button variant="outline" size="sm" onClick={() => copy(body, "Request body")}>
-                      <Copy />
-                      Copy body
+                      <Copy className="size-3.5" />
+                      Copy as JSON
                     </Button>
                   </div>
                 );
@@ -122,12 +136,14 @@ export function PhoneShortcuts({ open, onClose, sites }: PhoneShortcutsProps) {
               <KeyRound className="size-4" />
               Your token
             </div>
-            {token ? (
+            {info === undefined ? (
+              <Spinner className="size-5 text-muted-foreground" />
+            ) : token ? (
               <>
                 <p className="text-xs text-muted-foreground">Copy it now. BRAVO won't show it again.</p>
                 <code className="block break-all rounded-md bg-muted px-2 py-1.5 text-xs">{token}</code>
                 <Button size="sm" onClick={() => copy(`Bearer ${token}`, "Authorization header")}>
-                  <Copy />
+                  <Copy className="size-3.5" />
                   Copy header value
                 </Button>
               </>
@@ -140,8 +156,14 @@ export function PhoneShortcuts({ open, onClose, sites }: PhoneShortcutsProps) {
               <p className="text-xs text-muted-foreground">No token yet.</p>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant={info?.hasToken ? "outline" : "default"} loading={busy} onClick={() => void makeToken()}>
-                <KeyRound />
+              <Button
+                size="sm"
+                variant={info?.hasToken ? "outline" : "default"}
+                loading={busy}
+                disabled={info === undefined}
+                onClick={() => (info?.hasToken ? setConfirmReplace(true) : void makeToken().catch(() => {}))}
+              >
+                <KeyRound className="size-3.5" />
                 {info?.hasToken ? "Replace token" : "Make token"}
               </Button>
               {info?.hasToken && (
@@ -172,7 +194,8 @@ export function PhoneShortcuts({ open, onClose, sites }: PhoneShortcutsProps) {
                 Method <strong>POST</strong>. Header <strong>Authorization</strong> = the header value above.
               </li>
               <li>
-                Request body <strong>JSON</strong> with <code>site</code> and <code>scene</code> from the copied body.
+                Request Body <strong>JSON</strong>: add two Text fields, <code>site</code> and <code>scene</code>, with the
+                values shown for the shortcut above.
               </li>
               <li>
                 Add <strong>Get Dictionary Value</strong> for <code>message</code>, then <strong>Show Notification</strong>.
@@ -181,6 +204,16 @@ export function PhoneShortcuts({ open, onClose, sites }: PhoneShortcutsProps) {
           </div>
         </div>
       </ResponsiveModal>
+
+      <ConfirmDialog
+        open={confirmReplace}
+        onOpenChange={setConfirmReplace}
+        title="Replace your token?"
+        description="Your current token stops working straight away, so every Shortcut on your phone needs the new one."
+        confirmLabel="Replace"
+        tone="destructive"
+        onConfirm={makeToken}
+      />
 
       <ConfirmDialog
         open={confirmRevoke}

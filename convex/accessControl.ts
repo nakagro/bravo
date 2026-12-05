@@ -9,11 +9,12 @@ import {
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireModuleAccess } from "./modules";
 import { isMemberAccount } from "./lib/accountType";
-import { isAdminUser, isSuperAdmin, moduleSettingAllows, requireUser } from "./lib/access";
+import { isAdminUser, isSuperAdmin, requireUser, userHasModule } from "./lib/access";
 import {
   ACCESS_COMMAND_TTL_MS,
   ACCESS_EXECUTING_TIMEOUT_MS,
   ACCESS_MAX_EVENTS_PER_SITE,
+  ACCESS_MOVER_COOLDOWN_MS,
   ACCESS_RECENT_COMMANDS_WINDOW_MS,
   ACCESS_STALE_AFTER_MS,
   accessAreaValidator,
@@ -134,6 +135,68 @@ function commandTargets(
   return out;
 }
 
+/**
+ * Fail a command the bridge claimed but never reported on. Returns true if it
+ * did. Runs on claim and in the in-flight guard, so a bridge whose command
+ * loop has hung (while its state pushes keep it "online") can't block a
+ * target for ever.
+ */
+async function failIfExecutingTooLong(
+  ctx: MutationCtx,
+  cmd: Doc<"accessCommands">,
+  now: number,
+): Promise<boolean> {
+  if (cmd.status !== "executing") return false;
+  if (now - (cmd.claimedAt ?? cmd.createdAt) <= ACCESS_EXECUTING_TIMEOUT_MS) return false;
+  const message = "Timed out waiting for bridge confirmation";
+  await ctx.db.patch("accessCommands", cmd._id, { status: "failed", completedAt: now, message });
+  await ctx.db.insert("accessAuditLog", {
+    commandId: cmd._id,
+    siteId: cmd.siteId,
+    targetKind: cmd.targetKind,
+    targetId: cmd.targetId,
+    action: cmd.action,
+    requestedBy: cmd.requestedBy,
+    actorName: cmd.actorName,
+    via: cmd.via,
+    status: "failed",
+    message,
+    createdAt: cmd.createdAt,
+    completedAt: now,
+  });
+  return true;
+}
+
+/**
+ * A roller or scene that finished in the last few seconds on any of the same
+ * targets. A roller is still moving after its relay pulse and its reed state
+ * lags, so a second tap (another member's shortcut, or the page) must not
+ * pulse it again straight away.
+ */
+async function recentlyFinishedMover(
+  ctx: MutationCtx,
+  site: Doc<"accessSites">,
+  targetKind: string,
+  targetId: string,
+  now: number,
+): Promise<Doc<"accessCommands"> | null> {
+  const wanted = commandTargets(site, targetKind, targetId);
+  const recent = await ctx.db
+    .query("accessCommands")
+    .withIndex("by_site_status", (q) =>
+      q.eq("siteId", site.siteId).eq("status", "succeeded").gte("createdAt", now - 2 * ACCESS_EXECUTING_TIMEOUT_MS),
+    )
+    .take(50);
+  for (const cmd of recent) {
+    if (cmd.targetKind !== "roller" && cmd.targetKind !== "scene") continue;
+    if ((cmd.completedAt ?? 0) < now - ACCESS_MOVER_COOLDOWN_MS) continue;
+    for (const t of commandTargets(site, cmd.targetKind, cmd.targetId)) {
+      if (wanted.has(t)) return cmd;
+    }
+  }
+  return null;
+}
+
 /** A pending or executing command on the site that touches any of the same targets. */
 async function inFlightCommandFor(
   ctx: MutationCtx,
@@ -151,6 +214,7 @@ async function inFlightCommandFor(
     for (const cmd of cmds) {
       // A pending command past its TTL is dead; the next claim expires it.
       if (cmd.status === "pending" && now > cmd.expiresAt) continue;
+      if (await failIfExecutingTooLong(ctx, cmd, now)) continue;
       for (const t of commandTargets(site, cmd.targetKind, cmd.targetId)) {
         if (wanted.has(t)) return cmd;
       }
@@ -176,7 +240,7 @@ async function canUserManageAccessControls(
   return !(await isAccessControlSuperAdminOnly(ctx));
 }
 
-async function requireAccessControlManager(ctx: MutationCtx, action: string): Promise<Doc<"users">> {
+export async function requireAccessControlManager(ctx: MutationCtx, action: string): Promise<Doc<"users">> {
   const user = await requireUser(ctx);
   if (isSuperAdmin(user)) return user;
   const superOnly = await isAccessControlSuperAdminOnly(ctx);
@@ -216,11 +280,7 @@ export async function accessControlMemberAllowed(
   user: Doc<"users">,
 ): Promise<boolean> {
   if (!isMemberAccount(user)) return false;
-  const setting = await ctx.db
-    .query("moduleSettings")
-    .withIndex("by_moduleId", (q) => q.eq("moduleId", "accessControl"))
-    .first();
-  return moduleSettingAllows(user, setting);
+  return await userHasModule(ctx, user, "accessControl");
 }
 
 export { actorNameFor as accessControlActorName };
@@ -626,7 +686,7 @@ export async function queueAccessCommand(
       .withIndex("by_siteId", (q) => q.eq("siteId", input.siteId))
       .unique();
     if (!site) {
-      throw new Error("Site has not reported in yet");
+      throw new ConvexError("Site has not reported in yet");
     }
 
     // The server-side kill switch beats everything, admins included. The
@@ -650,6 +710,7 @@ export async function queueAccessCommand(
         status: "failed",
         requestedBy: userId,
         actorName,
+        via,
         createdAt: now,
         expiresAt: now,
         completedAt: now,
@@ -663,6 +724,7 @@ export async function queueAccessCommand(
         action: input.action,
         requestedBy: userId,
         actorName,
+        via,
         status: "refused",
         message,
         createdAt: now,
@@ -676,15 +738,15 @@ export async function queueAccessCommand(
       throw new ConvexError(`Remote controls are turned off for ${site.name}`);
     }
     if (now - site.lastSeenAt > ACCESS_STALE_AFTER_MS) {
-      throw new Error(`${site.name} is offline. Controls are blocked until it reconnects.`);
+      throw new ConvexError(`${site.name} is offline. Controls are blocked until it reconnects.`);
     }
     if (!site.writesEnabled) {
-      throw new Error(`${site.name} bridge is currently in read-only mode`);
+      throw new ConvexError(`${site.name} bridge is currently in read-only mode`);
     }
 
     if (input.pulseMs !== undefined) {
       if (!Number.isInteger(input.pulseMs) || input.pulseMs < 100 || input.pulseMs > 5000) {
-        throw new Error("pulseMs must be an integer between 100 and 5000");
+        throw new ConvexError("pulseMs must be an integer between 100 and 5000");
       }
     }
 
@@ -692,36 +754,36 @@ export async function queueAccessCommand(
 
     if (input.targetKind === "scene") {
       if (input.action !== "run_scene") {
-        throw new Error(`Action "${input.action}" is not valid for a scene`);
+        throw new ConvexError(`Action "${input.action}" is not valid for a scene`);
       }
       const scene = site.scenes?.find((sc) => sc.id === input.targetId);
-      if (!scene) throw new Error("Shortcut not found on this site");
+      if (!scene) throw new ConvexError("Shortcut not found on this site");
       const blocked = sceneBlockedReason(site, controls, scene);
       if (blocked) throw new ConvexError(blocked);
       targetName = scene.name;
     } else if (input.action === "run_scene") {
-      throw new Error(`Action "run_scene" is only valid for a scene`);
+      throw new ConvexError(`Action "run_scene" is only valid for a scene`);
     } else if (input.targetKind === "area") {
       if (input.action !== "arm" && input.action !== "arm_stay" && input.action !== "disarm") {
-        throw new Error(`Action "${input.action}" is not valid for an area`);
+        throw new ConvexError(`Action "${input.action}" is not valid for an area`);
       }
       const area = site.areas.find((a) => a.id === input.targetId);
-      if (!area) throw new Error("Area not found on this site");
+      if (!area) throw new ConvexError("Area not found on this site");
       if (!effectiveCanControl(area.canControl, controls.areaControls, area.id)) {
-        throw new Error(`${area.name} is view-only`);
+        throw new ConvexError(`${area.name} is view-only`);
       }
       targetName = area.name;
     } else if (input.targetKind === "door") {
       if (input.action !== "pulse" && input.action !== "unlock" && input.action !== "lock") {
-        throw new Error(`Action "${input.action}" is not valid for a door`);
+        throw new ConvexError(`Action "${input.action}" is not valid for a door`);
       }
       const door = site.doors.find((d) => d.id === input.targetId && d.kind === "door");
-      if (!door) throw new Error("Door not found on this site");
+      if (!door) throw new ConvexError("Door not found on this site");
       if (!effectiveCanControl(door.canControl, controls.doorControls, door.id)) {
-        throw new Error(`${door.name} is view-only`);
+        throw new ConvexError(`${door.name} is view-only`);
       }
       if ((input.action === "unlock" || input.action === "lock") && !door.supportsHold) {
-        throw new Error(`${door.name} does not support hold unlock/lock`);
+        throw new ConvexError(`${door.name} does not support hold unlock/lock`);
       }
       targetName = door.name;
     } else {
@@ -730,26 +792,26 @@ export async function queueAccessCommand(
         input.action !== "disarm_and_open_roller" &&
         input.action !== "close_roller"
       ) {
-        throw new Error(`Action "${input.action}" is not valid for a roller door`);
+        throw new ConvexError(`Action "${input.action}" is not valid for a roller door`);
       }
       const roller = site.doors.find((d) => d.id === input.targetId && d.kind === "roller");
-      if (!roller) throw new Error("Roller door not found on this site");
+      if (!roller) throw new ConvexError("Roller door not found on this site");
       if (!effectiveCanControl(roller.canControl, controls.doorControls, roller.id)) {
-        throw new Error(`${roller.name} is view-only`);
+        throw new ConvexError(`${roller.name} is view-only`);
       }
       if (input.action === "close_roller") {
         if (roller.supportsClose !== true) {
-          throw new Error(`${roller.name} can't be closed from BRAVO`);
+          throw new ConvexError(`${roller.name} can't be closed from BRAVO`);
         }
         if (roller.status === "secured") {
-          throw new Error(`${roller.name} is already closed`);
+          throw new ConvexError(`${roller.name} is already closed`);
         }
       } else if (roller.status === "open" || roller.status === "heldOpen") {
-        throw new Error(`${roller.name} is already open`);
+        throw new ConvexError(`${roller.name} is already open`);
       }
       const anyArmed = site.areas.some((a) => a.status === "armed");
       if (input.action === "open_roller" && anyArmed) {
-        throw new Error(
+        throw new ConvexError(
           `${site.name} alarm is armed. Use Disarm and Open or disarm the area first.`,
         );
       }
@@ -760,7 +822,10 @@ export async function queueAccessCommand(
     // pending or executing. A scene counts as every target it touches.
     const busy = await inFlightCommandFor(ctx, site, input.targetKind, input.targetId, now);
     if (busy) {
-      throw new Error(`A command for ${targetName} is already in progress`);
+      throw new ConvexError(`A command for ${targetName} is already in progress`);
+    }
+    if (await recentlyFinishedMover(ctx, site, input.targetKind, input.targetId, now)) {
+      throw new ConvexError(`${targetName} only just ran. Wait a few seconds.`);
     }
 
     const expiresAt = now + ACCESS_COMMAND_TTL_MS;
@@ -1133,28 +1198,7 @@ export const claimNextCommand = internalMutation({
       )
       .collect();
     for (const cmd of executing) {
-      if (now - (cmd.claimedAt ?? cmd.createdAt) > ACCESS_EXECUTING_TIMEOUT_MS) {
-        const message = "Timed out waiting for bridge confirmation";
-        await ctx.db.patch(cmd._id, {
-          status: "failed",
-          completedAt: now,
-          message,
-        });
-        await ctx.db.insert("accessAuditLog", {
-          commandId: cmd._id,
-          siteId: cmd.siteId,
-          targetKind: cmd.targetKind,
-          targetId: cmd.targetId,
-          action: cmd.action,
-          requestedBy: cmd.requestedBy,
-          actorName: cmd.actorName,
-          via: cmd.via,
-          status: "failed",
-          message,
-          createdAt: cmd.createdAt,
-          completedAt: now,
-        });
-      }
+      await failIfExecutingTooLong(ctx, cmd, now);
     }
 
     // Server-side kill switch: hand out nothing, and fail everything queued for
@@ -1197,25 +1241,30 @@ export const claimNextCommand = internalMutation({
       }
 
       // Also refuse if this specific area/door was turned off in BRAVO after queuing.
-      const targetAllowed = (() => {
-        if (!site) return true;
+      // Null when the target may run; otherwise why not.
+      const refusal = ((): string | null => {
+        if (!site) return null;
         if (cmd.targetKind === "scene") {
           const scene = site.scenes?.find((sc) => sc.id === cmd.targetId);
-          return scene ? sceneBlockedReason(site, siteControls, scene) === null : false;
+          return scene ? sceneBlockedReason(site, siteControls, scene) : TARGET_OFF_MESSAGE;
         }
         if (cmd.targetKind === "area") {
           const area = site.areas.find((a) => a.id === cmd.targetId);
-          return area ? effectiveCanControl(area.canControl, siteControls.areaControls, area.id) : false;
+          return area && effectiveCanControl(area.canControl, siteControls.areaControls, area.id)
+            ? null
+            : TARGET_OFF_MESSAGE;
         }
         const door = site.doors.find((d) => d.id === cmd.targetId);
-        return door ? effectiveCanControl(door.canControl, siteControls.doorControls, door.id) : false;
+        return door && effectiveCanControl(door.canControl, siteControls.doorControls, door.id)
+          ? null
+          : TARGET_OFF_MESSAGE;
       })();
 
-      if (!targetAllowed) {
+      if (refusal) {
         await ctx.db.patch(cmd._id, {
           status: "failed",
           completedAt: now,
-          message: TARGET_OFF_MESSAGE,
+          message: refusal,
         });
         await ctx.db.insert("accessAuditLog", {
           commandId: cmd._id,
@@ -1227,7 +1276,7 @@ export const claimNextCommand = internalMutation({
           actorName: cmd.actorName,
           via: cmd.via,
           status: "failed",
-          message: TARGET_OFF_MESSAGE,
+          message: refusal,
           createdAt: cmd.createdAt,
           completedAt: now,
         });

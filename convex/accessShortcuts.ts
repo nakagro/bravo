@@ -7,7 +7,7 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { getActiveUser, randomToken, requireAdmin, requireUser, sha256Hex } from "./lib/access";
+import { assertCanManageTargetUser, getActiveUser, requireAdmin, randomToken, requireUser, sha256Hex } from "./lib/access";
 import {
   ACCESS_SHORTCUT_MAX_PER_HOUR,
   ACCESS_SHORTCUT_MIN_GAP_MS,
@@ -17,6 +17,7 @@ import {
   accessControlActorName,
   accessControlMemberAllowed,
   queueAccessCommand,
+  requireAccessControlManager,
 } from "./accessControl";
 
 // One-tap access shortcuts: a member's iOS Shortcut posts to
@@ -102,6 +103,10 @@ export const revokeAccessShortcutTokenFor = mutation({
   returns: v.null(),
   handler: async (ctx, { userId }) => {
     await requireAdmin(ctx, "revoke access shortcuts");
+    // Also honours Access Control's super-admin-only lock.
+    const actor = await requireAccessControlManager(ctx, "revoke access shortcuts");
+    const target = await ctx.db.get("users", userId);
+    if (target) assertCanManageTargetUser(actor, target, "revoke access shortcuts for");
     await deleteAccessShortcutTokens(ctx, userId);
     return null;
   },
@@ -152,13 +157,14 @@ export const runShortcutScene = internalMutation({
     if (recent.length >= ACCESS_SHORTCUT_MAX_PER_HOUR) {
       return { ok: false as const, httpStatus: 429, message: "Shortcut limit reached for this hour. Use BRAVO." };
     }
-    await ctx.db.patch("accessShortcutTokens", token._id, {
-      recentCalls: [...recent, now],
-      lastUsedAt: now,
-    });
-
+    // Queue first: a refused tap (scene off, station in alarm, target busy)
+    // must not use up the rate limit or count as a use. The token row was
+    // read above, so concurrent taps still conflict and retry under OCC.
+    // Only refusals (ConvexError) are caught; anything else throws and rolls
+    // the whole call back.
+    let commandId: Id<"accessCommands">;
     try {
-      const { commandId } = await queueAccessCommand(ctx, {
+      ({ commandId } = await queueAccessCommand(ctx, {
         userId: user._id,
         actorName: accessControlActorName(user),
         via: "shortcut",
@@ -166,17 +172,25 @@ export const runShortcutScene = internalMutation({
         targetKind: "scene",
         targetId: args.sceneId,
         action: "run_scene",
-      });
-      return { ok: true as const, commandId };
+      }));
     } catch (error) {
-      const message =
-        error instanceof ConvexError
-          ? String(error.data)
-          : error instanceof Error
-            ? error.message
-            : "Could not run the shortcut";
-      return { ok: false as const, httpStatus: 409, message };
+      if (error instanceof ConvexError) {
+        return { ok: false as const, httpStatus: 409, message: String(error.data) };
+      }
+      throw error;
     }
+
+    // The server kill switch records the refusal as an already-failed command.
+    const cmd = await ctx.db.get("accessCommands", commandId);
+    if (cmd?.status === "failed") {
+      return { ok: false as const, httpStatus: 503, message: cmd.message ?? "Remote control is switched off" };
+    }
+
+    await ctx.db.patch("accessShortcutTokens", token._id, {
+      recentCalls: [...recent, now],
+      lastUsedAt: now,
+    });
+    return { ok: true as const, commandId };
   },
 });
 

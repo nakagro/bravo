@@ -3,6 +3,8 @@ import { v } from "convex/values";
 export const ACCESS_STALE_AFTER_MS = 2 * 60 * 1000;
 export const ACCESS_COMMAND_TTL_MS = 15_000;
 export const ACCESS_EXECUTING_TIMEOUT_MS = 45_000;
+/** No new roller or scene command on the same targets this soon after one finished. */
+export const ACCESS_MOVER_COOLDOWN_MS = 10_000;
 /** How long a shortcut call waits for the bridge before answering "in progress". */
 export const ACCESS_SHORTCUT_WAIT_MS = 24_000;
 /** Shortcut rate limits, per token. */

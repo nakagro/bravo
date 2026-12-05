@@ -179,6 +179,43 @@ describe("access scenes", () => {
     expect((await asLt.query(api.accessControl.getDashboard, {})).sites[0].scenes).toEqual([]);
   });
 
+  it("doesn't let a hung bridge block a target for ever", async () => {
+    const { asAdmin, asLt, t } = await setup();
+    await asAdmin.mutation(api.accessControl.setSceneControl, { siteId: "main", sceneId: "main-arrive", enabled: true });
+    await asLt.mutation(api.accessControl.requestCommand, runScene);
+    await bridge(t, "/api/access/claim", {}); // claimed, never reported
+    const gate = { siteId: "main", targetKind: "door" as const, targetId: "main-gate", action: "pulse" as const };
+    vi.advanceTimersByTime(30_000);
+    await bridge(t, "/api/access/state", { site: mainPayload(Date.now()) });
+    await expect(asLt.mutation(api.accessControl.requestCommand, gate)).rejects.toThrow(/already in progress/);
+    vi.advanceTimersByTime(20_000);
+    await bridge(t, "/api/access/state", { site: mainPayload(Date.now()) });
+    await asLt.mutation(api.accessControl.requestCommand, gate);
+  });
+
+  it("holds off a second run of a scene just after one finished", async () => {
+    const { asAdmin, asLt, t } = await setup();
+    await asAdmin.mutation(api.accessControl.setSceneControl, { siteId: "main", sceneId: "main-arrive", enabled: true });
+    const { commandId } = await asLt.mutation(api.accessControl.requestCommand, runScene);
+    await bridge(t, "/api/access/claim", {});
+    await bridge(t, "/api/access/result", { commandId, status: "succeeded", site: mainPayload(Date.now()) });
+    await expect(asLt.mutation(api.accessControl.requestCommand, runScene)).rejects.toThrow(/only just ran/);
+    vi.advanceTimersByTime(11_000);
+    await bridge(t, "/api/access/state", { site: mainPayload(Date.now()) });
+    await asLt.mutation(api.accessControl.requestCommand, runScene);
+  });
+
+  it("records why a queued scene was refused at claim time", async () => {
+    const { asAdmin, asLt, t } = await setup();
+    await asAdmin.mutation(api.accessControl.setSceneControl, { siteId: "main", sceneId: "main-arrive", enabled: true });
+    const { commandId } = await asLt.mutation(api.accessControl.requestCommand, runScene);
+    await bridge(t, "/api/access/state", { site: mainPayload(Date.now(), { areaStatus: "alarm" }) });
+    await bridge(t, "/api/access/claim", {});
+    const cmd = await t.run((ctx) => ctx.db.get(commandId));
+    expect(cmd?.status).toBe("failed");
+    expect(cmd?.message).toMatch(/in alarm/);
+  });
+
   it("expires a dead pending command on request", async () => {
     const { asAdmin, asLt, t } = await setup();
     await asAdmin.mutation(api.accessControl.setSceneControl, { siteId: "main", sceneId: "main-arrive", enabled: true });
@@ -243,6 +280,20 @@ describe("access shortcut tokens", () => {
 
     // A second tap inside 10 s is rate limited.
     expect((await shortcut(t, token)).status).toBe(429);
+  });
+
+  it("don't use up the rate limit on a refused tap", async () => {
+    const { t, asLt } = await setup();
+    const token = await asLt.mutation(api.accessShortcuts.generateAccessShortcutToken, {});
+    // Scene not switched on yet: refused, twice in a row, and never counted.
+    for (let i = 0; i < 2; i++) {
+      const res = await shortcut(t, token);
+      expect(res.status).toBe(409);
+      expect((await res.json()).message).toMatch(/turned off in BRAVO/);
+    }
+    const [row] = await t.run((ctx) => ctx.db.query("accessShortcutTokens").collect());
+    expect(row.recentCalls ?? []).toEqual([]);
+    expect(row.lastUsedAt).toBeUndefined();
   });
 
   it("stop working when the member loses Access Control or is disabled", async () => {

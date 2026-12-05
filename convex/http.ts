@@ -1,5 +1,5 @@
 import { httpRouter } from "convex/server";
-import { httpAction } from "./_generated/server";
+import { httpAction, type ActionCtx } from "./_generated/server";
 import { auth } from "./auth";
 import { internal } from "./_generated/api";
 import { validateApiKey, getCorsHeaders } from "./apiKeyAuth";
@@ -635,6 +635,16 @@ http.route({
   path: "/api/shortcuts/access",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
+    try {
+      return await runAccessShortcut(ctx, request);
+    } catch (error) {
+      console.error("Error in access shortcut endpoint:", error);
+      return shortcutJson(500, false, "Something went wrong. Check BRAVO.");
+    }
+  }),
+});
+
+async function runAccessShortcut(ctx: ActionCtx, request: Request): Promise<Response> {
     const header = request.headers.get("Authorization");
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
     if (!token || token.length > 200) {
@@ -676,17 +686,22 @@ http.route({
       if (cmd.status === "succeeded") {
         return shortcutJson(200, true, cmd.message ?? `${cmd.targetName} done`);
       }
-      if (cmd.status === "failed" || cmd.status === "expired") {
+      if (cmd.status === "expired") {
+        return shortcutJson(504, false, "The station didn't pick it up. Check BRAVO.");
+      }
+      if (cmd.status === "failed") {
         return shortcutJson(502, false, cmd.message ?? `${cmd.targetName} did not run`);
       }
       if (cmd.status === "pending" && Date.now() > cmd.expiresAt) {
-        await ctx.runMutation(internal.accessControl.expireIfStale, { commandId: queued.commandId });
-        return shortcutJson(504, false, "The station didn't pick it up. Check BRAVO.");
+        // False means the bridge claimed it in the meantime: keep waiting.
+        const expired = await ctx.runMutation(internal.accessControl.expireIfStale, {
+          commandId: queued.commandId,
+        });
+        if (expired) return shortcutJson(504, false, "The station didn't pick it up. Check BRAVO.");
       }
     }
     return shortcutJson(202, true, "Still running. Check BRAVO for the result.");
-  }),
-});
+}
 
 // ============================================================================
 // STATION KIOSK HUB API - /api/kiosk/v1/*, server-to-server from kiosk-hub
