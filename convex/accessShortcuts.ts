@@ -106,7 +106,7 @@ export const revokeAccessShortcutTokenFor = mutation({
     // Also honours Access Control's super-admin-only lock.
     const actor = await requireAccessControlManager(ctx, "revoke access shortcuts");
     const target = await ctx.db.get("users", userId);
-    if (target) assertCanManageTargetUser(actor, target, "revoke access shortcuts for");
+    if (target) assertCanManageTargetUser(actor, target, "revoke access shortcuts");
     await deleteAccessShortcutTokens(ctx, userId);
     return null;
   },

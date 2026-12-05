@@ -186,6 +186,7 @@ async function recentlyFinishedMover(
     .withIndex("by_site_status", (q) =>
       q.eq("siteId", site.siteId).eq("status", "succeeded").gte("createdAt", now - 2 * ACCESS_EXECUTING_TIMEOUT_MS),
     )
+    .order("desc")
     .take(50);
   for (const cmd of recent) {
     if (cmd.targetKind !== "roller" && cmd.targetKind !== "scene") continue;
