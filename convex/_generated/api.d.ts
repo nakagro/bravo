@@ -123,6 +123,7 @@ import type * as passwordAudit from "../passwordAudit.js";
 import type * as passwordReset from "../passwordReset.js";
 import type * as plannedShifts from "../plannedShifts.js";
 import type * as posthogAnalytics from "../posthogAnalytics.js";
+import type * as prePlanNeighbours from "../prePlanNeighbours.js";
 import type * as prePlans from "../prePlans.js";
 import type * as pushNotificationAction from "../pushNotificationAction.js";
 import type * as pushNotifications from "../pushNotifications.js";
@@ -266,6 +267,7 @@ declare const fullApi: ApiFromModules<{
   passwordReset: typeof passwordReset;
   plannedShifts: typeof plannedShifts;
   posthogAnalytics: typeof posthogAnalytics;
+  prePlanNeighbours: typeof prePlanNeighbours;
   prePlans: typeof prePlans;
   pushNotificationAction: typeof pushNotificationAction;
   pushNotifications: typeof pushNotifications;
