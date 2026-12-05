@@ -7,6 +7,7 @@ import { isMemberAccount } from "./lib/accountType";
 import { secretMatches } from "./labsMember";
 import { isTruthyFlag } from "./lib/accessControlWrites";
 import { kioskHubTokenMatches } from "./lib/kioskHubAuth";
+import { ACCESS_SHORTCUT_WAIT_MS } from "./lib/accessControlValidators";
 import {
   CLIENT_REQUEST_ID_MAX,
   KIOSK_DEVICE_RE,
@@ -464,6 +465,32 @@ function parseSitePayload(raw: unknown) {
     });
   }
 
+  // Scenes are additive: older bridges omit them.
+  const scenes = [];
+  if (raw.scenes !== undefined) {
+    if (!Array.isArray(raw.scenes) || raw.scenes.length > 16) return null;
+    for (const sc of raw.scenes) {
+      if (!isRecord(sc)) return null;
+      if (typeof sc.id !== "string" || sc.id.length === 0 || sc.id.length > 64) return null;
+      if (typeof sc.name !== "string" || sc.name.length === 0 || sc.name.length > 80) return null;
+      if (typeof sc.canControl !== "boolean") return null;
+      if (!Array.isArray(sc.steps) || sc.steps.length === 0 || sc.steps.length > 8) return null;
+      const steps = [];
+      for (const st of sc.steps) {
+        if (!isRecord(st)) return null;
+        if (typeof st.targetKind !== "string" || !VALID_SCENE_STEP_KIND.has(st.targetKind)) return null;
+        if (typeof st.targetId !== "string" || st.targetId.length === 0 || st.targetId.length > 64) return null;
+        if (typeof st.action !== "string" || st.action.length === 0 || st.action.length > 40) return null;
+        steps.push({
+          targetKind: st.targetKind as "area" | "door" | "roller",
+          targetId: st.targetId,
+          action: st.action,
+        });
+      }
+      scenes.push({ id: sc.id, name: sc.name, canControl: sc.canControl, steps });
+    }
+  }
+
   return {
     name: raw.name,
     panel: raw.panel,
@@ -472,8 +499,11 @@ function parseSitePayload(raw: unknown) {
     ...(raw.bridgeVersion !== undefined ? { bridgeVersion: raw.bridgeVersion } : {}),
     areas,
     doors,
+    ...(scenes.length > 0 ? { scenes } : {}),
   };
 }
+
+const VALID_SCENE_STEP_KIND = new Set(["area", "door", "roller"]);
 
 function parseEventsInput(raw: unknown) {
   if (raw === undefined) return { ok: true as const, events: undefined };
@@ -581,6 +611,80 @@ http.route({
     });
     if (!res.ok) return accessJson(409, res);
     return accessJson(200, res);
+  }),
+});
+
+// ============================================================================
+// ONE-TAP ACCESS SHORTCUTS - POST /api/shortcuts/access
+// ============================================================================
+// A member's iOS Shortcut runs a station scene (e.g. disarm + gate + turnout
+// door). Token in the Authorization header only, never the URL. No CORS:
+// browsers never call it. Every reply is { ok, message } so the Shortcut can
+// show it as a notification. Plan: docs/plans/access-shortcut-scenes.md.
+
+function shortcutJson(status: number, ok: boolean, message: string, extra: Record<string, unknown> = {}) {
+  return new Response(JSON.stringify({ ok, message, ...extra }), {
+    status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+}
+
+const SHORTCUT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+http.route({
+  path: "/api/shortcuts/access",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const header = request.headers.get("Authorization");
+    const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    if (!token || token.length > 200) {
+      return shortcutJson(401, false, "Missing shortcut token");
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return shortcutJson(400, false, "Body must be JSON: { \"site\": ..., \"scene\": ... }");
+    }
+    if (!isRecord(body)) return shortcutJson(400, false, "Body must be a JSON object");
+    const site = body.site;
+    const scene = body.scene;
+    if (typeof site !== "string" || !SHORTCUT_ID_RE.test(site) || typeof scene !== "string" || !SHORTCUT_ID_RE.test(scene)) {
+      return shortcutJson(400, false, "site and scene are required");
+    }
+
+    const tokenHash = await sha256Hex(token);
+    const queued = await ctx.runMutation(internal.accessShortcuts.runShortcutScene, {
+      tokenHash,
+      siteId: site,
+      sceneId: scene,
+    });
+    if (!queued.ok) return shortcutJson(queued.httpStatus, false, queued.message);
+
+    // Wait for the bridge. It runs the whole scene with its own ~15 s budget,
+    // so this outlasts it.
+    const deadline = Date.now() + ACCESS_SHORTCUT_WAIT_MS;
+    let delay = 500;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay + 250, 1000);
+      const cmd = await ctx.runQuery(internal.accessShortcuts.getShortcutCommand, {
+        commandId: queued.commandId,
+      });
+      if (!cmd) return shortcutJson(500, false, "Command disappeared");
+      if (cmd.status === "succeeded") {
+        return shortcutJson(200, true, cmd.message ?? `${cmd.targetName} done`);
+      }
+      if (cmd.status === "failed" || cmd.status === "expired") {
+        return shortcutJson(502, false, cmd.message ?? `${cmd.targetName} did not run`);
+      }
+      if (cmd.status === "pending" && Date.now() > cmd.expiresAt) {
+        await ctx.runMutation(internal.accessControl.expireIfStale, { commandId: queued.commandId });
+        return shortcutJson(504, false, "The station didn't pick it up. Check BRAVO.");
+      }
+    }
+    return shortcutJson(202, true, "Still running. Check BRAVO for the result.");
   }),
 });
 

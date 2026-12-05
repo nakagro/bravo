@@ -10,6 +10,7 @@
 
 import type * as access from "../access.js";
 import type * as accessControl from "../accessControl.js";
+import type * as accessShortcuts from "../accessShortcuts.js";
 import type * as actionAccountability from "../actionAccountability.js";
 import type * as actionCentre from "../actionCentre.js";
 import type * as actionCentreProviders_assignments from "../actionCentreProviders/assignments.js";
@@ -153,6 +154,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   access: typeof access;
   accessControl: typeof accessControl;
+  accessShortcuts: typeof accessShortcuts;
   actionAccountability: typeof actionAccountability;
   actionCentre: typeof actionCentre;
   "actionCentreProviders/assignments": typeof actionCentreProviders_assignments;

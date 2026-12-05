@@ -778,6 +778,13 @@ describe("accessControl RBAC and bridge contract", () => {
     ).json();
     expect(claimed.command.commandId).toBe(queued.commandId);
 
+    await bridgePost(
+      t,
+      "/api/access/result",
+      { commandId: queued.commandId, status: "succeeded" },
+      { site: "main", token: MAIN_TOKEN },
+    );
+
     // Turning a door off while a command is pending fails that command immediately.
     vi.advanceTimersByTime(4_000);
     const queued2 = await asLt.mutation(api.accessControl.requestCommand, {

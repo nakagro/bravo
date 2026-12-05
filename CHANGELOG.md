@@ -3,6 +3,7 @@
 ## [2026.12.05]
 
 - Access Control: A roller door with a remote close can now be closed from BRAVO.
+- Access Control: Members can open the station with one tap from an iOS Shortcut.
 
 ## [2026.12.04]
 

@@ -47,6 +47,7 @@ export function ControlsSettings({ open, onClose, sites, activeSiteId, now }: Co
   const setSiteControls = useMutation(api.accessControl.setSiteControls);
   const setTargetControl = useMutation(api.accessControl.setTargetControl);
   const resetSiteTargetControls = useMutation(api.accessControl.resetSiteTargetControls);
+  const setSceneControl = useMutation(api.accessControl.setSceneControl);
 
   const [selectedSiteId, setSelectedSiteId] = useState<string>(activeSiteId || sites[0]?.id || "");
   const [confirmOn, setConfirmOn] = useState<Site | null>(null);
@@ -95,6 +96,19 @@ export function ControlsSettings({ open, onClose, sites, activeSiteId, now }: Co
       toast.success(`${target.name} control turned ${enabled ? "on" : "off"}`);
     } catch (err) {
       toastError(err, `Could not update ${target.name}`);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const toggleScene = async (site: Site, scene: Site["scenes"][number], enabled: boolean) => {
+    const key = `${site.id}:scene:${scene.id}`;
+    setBusyKey(key);
+    try {
+      await setSceneControl({ siteId: site.id, sceneId: scene.id, enabled });
+      toast.success(`${scene.name} shortcut turned ${enabled ? "on" : "off"}`);
+    } catch (err) {
+      toastError(err, `Could not update ${scene.name}`);
     } finally {
       setBusyKey(null);
     }
@@ -264,6 +278,42 @@ export function ControlsSettings({ open, onClose, sites, activeSiteId, now }: Co
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {/* Phone shortcut scenes: off until switched on here. */}
+              {currentSite.scenes.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Phone shortcuts
+                  </h3>
+                  <div className="divide-y divide-border rounded-xl border border-border">
+                    {currentSite.scenes.map((scene) => {
+                      const key = `${currentSite.id}:scene:${scene.id}`;
+                      return (
+                        <Field key={scene.id} orientation="horizontal" className="px-3 py-2.5">
+                          <FieldContent className="min-w-0">
+                            <FieldLabel htmlFor={`scene-ctrl-${scene.id}`} className="text-sm font-medium">
+                              {scene.name}
+                            </FieldLabel>
+                            <FieldDescription className="text-xs">
+                              {scene.steps.map((st) => st.targetName).join(" → ")}
+                              {!scene.bridgeCanControl && " · off at the station"}
+                            </FieldDescription>
+                          </FieldContent>
+                          <Switch
+                            id={`scene-ctrl-${scene.id}`}
+                            checked={scene.enabled}
+                            disabled={busyKey === key}
+                            onCheckedChange={(on) => void toggleScene(currentSite, scene, on)}
+                          />
+                        </Field>
+                      );
+                    })}
+                  </div>
+                  <p className="px-1 text-xs text-muted-foreground">
+                    A shortcut also stops if any area or door it uses is switched off above.
+                  </p>
                 </div>
               )}
             </>

@@ -2,6 +2,8 @@ import { defineSchema, defineTable } from "convex/server";
 import {
   accessAreaValidator,
   accessDoorValidator,
+  accessSceneValidator,
+  commandViaValidator,
   accessEventSourceValidator,
   commandActionValidator,
   commandStatusValidator,
@@ -1684,6 +1686,19 @@ const applicationTables = {
     .index("by_token", ["token"])
     .index("by_user", ["userId"]),
 
+  // Per-member token for the one-tap access shortcuts (/api/shortcuts/access).
+  // Separate from shortcutTokens: a status token must never open a door. Only
+  // the SHA-256 of the token is stored; recentCalls is the rate-limit window.
+  accessShortcutTokens: defineTable({
+    userId: v.id("users"),
+    tokenHash: v.string(),
+    createdAt: v.number(),
+    lastUsedAt: v.optional(v.number()),
+    recentCalls: v.optional(v.array(v.number())),
+  })
+    .index("by_tokenHash", ["tokenHash"])
+    .index("by_user", ["userId"]),
+
   // Message presets - User-defined quick messages for availability messaging
   messagePresets: defineTable({
     userId: v.id("users"),
@@ -1921,6 +1936,7 @@ const applicationTables = {
     lastSeenAt: v.number(),
     areas: v.array(accessAreaValidator),
     doors: v.array(accessDoorValidator),
+    scenes: v.optional(v.array(accessSceneValidator)),
   }).index("by_siteId", ["siteId"]),
 
   // BRAVO's own switch for remote controls, per site. Kept apart from
@@ -1932,6 +1948,8 @@ const applicationTables = {
     controlsEnabled: v.boolean(),
     areaControls: v.optional(v.record(v.string(), v.boolean())),
     doorControls: v.optional(v.record(v.string(), v.boolean())),
+    // Scenes are off unless switched on here: no fallback to the bridge flag.
+    sceneControls: v.optional(v.record(v.string(), v.boolean())),
     changedBy: v.id("users"),
     changedByName: v.string(),
     changedAt: v.number(),
@@ -1960,6 +1978,7 @@ const applicationTables = {
     status: commandStatusValidator,
     requestedBy: v.id("users"),
     actorName: v.string(),
+    via: v.optional(commandViaValidator),
     createdAt: v.number(),
     expiresAt: v.number(),
     claimedAt: v.optional(v.number()),
@@ -1978,6 +1997,7 @@ const applicationTables = {
     action: v.string(),
     requestedBy: v.id("users"),
     actorName: v.string(),
+    via: v.optional(commandViaValidator),
     status: v.string(),
     message: v.optional(v.string()),
     createdAt: v.number(),

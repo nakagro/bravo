@@ -9,10 +9,9 @@ import {
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireModuleAccess } from "./modules";
 import { isMemberAccount } from "./lib/accountType";
-import { isAdminUser, isSuperAdmin, requireUser } from "./lib/access";
+import { isAdminUser, isSuperAdmin, moduleSettingAllows, requireUser } from "./lib/access";
 import {
   ACCESS_COMMAND_TTL_MS,
-  ACCESS_COOLDOWN_MS,
   ACCESS_EXECUTING_TIMEOUT_MS,
   ACCESS_MAX_EVENTS_PER_SITE,
   ACCESS_RECENT_COMMANDS_WINDOW_MS,
@@ -26,6 +25,7 @@ import {
   commandCompletionStatusValidator,
   commandStatusValidator,
   commandTargetKindValidator,
+  commandViaValidator,
   panelKindValidator,
 } from "./lib/accessControlValidators";
 import {
@@ -66,6 +66,97 @@ function effectiveCanControl(
 ): boolean {
   const override = readOverride(overrides, targetId);
   return override !== undefined ? override : bridgeCanControl;
+}
+
+type AccessScene = NonNullable<Doc<"accessSites">["scenes"]>[number];
+
+const OPENS_ROLLER = new Set(["open_roller", "disarm_and_open_roller"]);
+
+/**
+ * Why a scene can't run right now, or null. Scenes are strictly opt-in: the
+ * bridge must allow it AND a manager must have switched it on in BRAVO (no
+ * fallback to the bridge flag, unlike doors and areas). Every target it
+ * touches must also be controllable, so a door switched off in BRAVO blocks
+ * every scene that uses it.
+ */
+export function sceneBlockedReason(
+  site: Pick<Doc<"accessSites">, "areas" | "doors">,
+  controls: Pick<Doc<"accessSiteControls">, "areaControls" | "doorControls" | "sceneControls"> | null | undefined,
+  scene: AccessScene,
+): string | null {
+  if (!scene.canControl) return `${scene.name} is turned off at the station`;
+  if (readOverride(controls?.sceneControls, scene.id) !== true) {
+    return `${scene.name} is turned off in BRAVO`;
+  }
+  if (scene.steps.length === 0) return `${scene.name} has no steps`;
+  if (site.areas.some((a) => a.status === "alarm")) {
+    return "The station is in alarm. Open BRAVO instead.";
+  }
+  for (const step of scene.steps) {
+    if (step.targetKind === "area") {
+      const area = site.areas.find((a) => a.id === step.targetId);
+      if (!area) return `${scene.name} uses an area this station doesn't have`;
+      if (!effectiveCanControl(area.canControl, controls?.areaControls, area.id)) {
+        return `${area.name} is view-only`;
+      }
+    } else {
+      const door = site.doors.find(
+        (d) => d.id === step.targetId && (step.targetKind === "roller" ? d.kind === "roller" : d.kind === "door"),
+      );
+      if (!door) return `${scene.name} uses a door this station doesn't have`;
+      if (!effectiveCanControl(door.canControl, controls?.doorControls, door.id)) {
+        return `${door.name} is view-only`;
+      }
+      if (step.targetKind === "roller" && OPENS_ROLLER.has(step.action) && (door.status === "open" || door.status === "heldOpen")) {
+        return `${door.name} is already open`;
+      }
+    }
+  }
+  return null;
+}
+
+/** The target ids a command touches: its own, plus every step's for a scene. */
+function commandTargets(
+  site: Pick<Doc<"accessSites">, "scenes">,
+  targetKind: string,
+  targetId: string,
+): Set<string> {
+  const out = new Set([`${targetKind}:${targetId}`]);
+  if (targetKind === "scene") {
+    const scene = site.scenes?.find((sc) => sc.id === targetId);
+    for (const step of scene?.steps ?? []) {
+      // Door and roller ids share one namespace on the bridge.
+      out.add(`${step.targetKind === "area" ? "area" : "door"}:${step.targetId}`);
+    }
+  } else if (targetKind === "roller") {
+    out.add(`door:${targetId}`);
+  }
+  return out;
+}
+
+/** A pending or executing command on the site that touches any of the same targets. */
+async function inFlightCommandFor(
+  ctx: MutationCtx,
+  site: Doc<"accessSites">,
+  targetKind: string,
+  targetId: string,
+  now: number,
+): Promise<Doc<"accessCommands"> | null> {
+  const wanted = commandTargets(site, targetKind, targetId);
+  for (const status of ["pending", "executing"] as const) {
+    const cmds = await ctx.db
+      .query("accessCommands")
+      .withIndex("by_site_status", (q) => q.eq("siteId", site.siteId).eq("status", status))
+      .take(50);
+    for (const cmd of cmds) {
+      // A pending command past its TTL is dead; the next claim expires it.
+      if (cmd.status === "pending" && now > cmd.expiresAt) continue;
+      for (const t of commandTargets(site, cmd.targetKind, cmd.targetId)) {
+        if (wanted.has(t)) return cmd;
+      }
+    }
+  }
+  return null;
 }
 
 async function isAccessControlSuperAdminOnly(ctx: QueryCtx | MutationCtx): Promise<boolean> {
@@ -114,6 +205,26 @@ async function requireAccessControlMember(ctx: QueryCtx | MutationCtx) {
   return { userId, user, actorName: actorNameFor(user) };
 }
 
+/**
+ * The shortcut path has no signed-in session, so it checks the token owner's
+ * user row the same way requireAccessControlMember checks the caller: an
+ * active member account (never a shared DO phone or tablet) that passes the
+ * accessControl module gate.
+ */
+export async function accessControlMemberAllowed(
+  ctx: QueryCtx | MutationCtx,
+  user: Doc<"users">,
+): Promise<boolean> {
+  if (!isMemberAccount(user)) return false;
+  const setting = await ctx.db
+    .query("moduleSettings")
+    .withIndex("by_moduleId", (q) => q.eq("moduleId", "accessControl"))
+    .first();
+  return moduleSettingAllows(user, setting);
+}
+
+export { actorNameFor as accessControlActorName };
+
 /** The name sent to the site bridges and shown in activity. Never an email. */
 function actorNameFor(user: Doc<"users">): string {
   return accessActorName(user);
@@ -135,6 +246,7 @@ async function expireCommand(ctx: MutationCtx, cmd: Doc<"accessCommands">, now: 
     action: cmd.action,
     requestedBy: cmd.requestedBy,
     actorName: cmd.actorName,
+    via: cmd.via,
     status: "expired",
     message,
     createdAt: cmd.createdAt,
@@ -156,7 +268,7 @@ async function failPendingCommands(
   siteId: string,
   message: string,
   now: number,
-  targetFilter?: { targetKind?: "area" | "door" | "roller"; targetId: string },
+  targetFilter?: { targetKind?: "area" | "door" | "roller" | "scene"; targetId: string },
 ) {
   const pending = await ctx.db
     .query("accessCommands")
@@ -180,6 +292,7 @@ async function failPendingCommands(
       action: cmd.action,
       requestedBy: cmd.requestedBy,
       actorName: cmd.actorName,
+      via: cmd.via,
       status: "failed",
       message,
       createdAt: cmd.createdAt,
@@ -211,6 +324,8 @@ function actionLabel(action: string, targetName: string): string {
       return `Disarmed and opened ${targetName}`;
     case "close_roller":
       return `${targetName} closed`;
+    case "run_scene":
+      return `${targetName} ran`;
     default:
       return `${targetName}: ${action}`;
   }
@@ -244,6 +359,7 @@ async function applySiteSnapshot(
       supportsClose?: boolean;
       unlockedUntil?: number;
     }>;
+    scenes?: Array<Doc<"accessSites">["scenes"] extends (infer T)[] | undefined ? T : never>;
   },
   events:
     | Array<{
@@ -270,6 +386,8 @@ async function applySiteSnapshot(
     lastSeenAt: now,
     areas: site.areas,
     doors: site.doors,
+    // Set every push, so a scene removed from the bridge TOML disappears here.
+    scenes: site.scenes && site.scenes.length > 0 ? site.scenes : undefined,
   };
 
   if (existing) {
@@ -324,6 +442,16 @@ export const getDashboard = query({
         lastSeenAt: v.number(),
         areas: v.array(dashboardAreaValidator),
         doors: v.array(dashboardDoorValidator),
+        scenes: v.array(
+          v.object({
+            id: v.string(),
+            name: v.string(),
+            bridgeCanControl: v.boolean(),
+            enabled: v.boolean(),
+            blockedReason: v.optional(v.string()),
+            steps: v.array(v.object({ targetName: v.string(), action: v.string() })),
+          }),
+        ),
         controlsEnabled: v.boolean(),
         controlsChangedBy: v.optional(v.string()),
         controlsChangedAt: v.optional(v.number()),
@@ -353,6 +481,7 @@ export const getDashboard = query({
         action: commandActionValidator,
         status: commandStatusValidator,
         actorName: v.string(),
+        via: v.optional(commandViaValidator),
         createdAt: v.number(),
         expiresAt: v.number(),
         completedAt: v.optional(v.number()),
@@ -393,6 +522,23 @@ export const getDashboard = query({
               bridgeCanControl: d.canControl,
               canControl: effectiveCanControl(d.canControl, controls?.doorControls, d.id),
               ...(controlOverride !== undefined ? { controlOverride } : {}),
+            };
+          }),
+          scenes: (s.scenes ?? []).map((sc) => {
+            const blocked = sceneBlockedReason(s, controls, sc);
+            return {
+              id: sc.id,
+              name: sc.name,
+              bridgeCanControl: sc.canControl,
+              enabled: readOverride(controls?.sceneControls, sc.id) === true,
+              ...(blocked ? { blockedReason: blocked } : {}),
+              steps: sc.steps.map((st) => ({
+                targetName:
+                  (st.targetKind === "area"
+                    ? s.areas.find((a) => a.id === st.targetId)?.name
+                    : s.doors.find((d) => d.id === st.targetId)?.name) ?? st.targetId,
+                action: st.action,
+              })),
             };
           }),
           controlsEnabled: controls?.controlsEnabled ?? false,
@@ -440,6 +586,7 @@ export const getDashboard = query({
       action: c.action,
       status: c.status,
       actorName: c.actorName,
+      via: c.via,
       createdAt: c.createdAt,
       expiresAt: c.expiresAt,
       completedAt: c.completedAt,
@@ -450,6 +597,203 @@ export const getDashboard = query({
     return { sites, canManageControls, events, recentCommands };
   },
 });
+
+export type QueueAccessCommandInput = {
+  userId: Id<"users">;
+  actorName: string;
+  via: "app" | "shortcut";
+  siteId: string;
+  targetKind: "area" | "door" | "roller" | "scene";
+  targetId: string;
+  action: Doc<"accessCommands">["action"];
+  pulseMs?: number;
+};
+
+/**
+ * Every safety check and the audit entry for one remote command. The page and
+ * the phone shortcut both come through here, so the rules live in one place.
+ * The caller has already checked who is asking.
+ */
+export async function queueAccessCommand(
+  ctx: MutationCtx,
+  input: QueueAccessCommandInput,
+): Promise<{ commandId: Id<"accessCommands">; expiresAt: number }> {
+  const { userId, actorName, via } = input;
+    const now = Date.now();
+
+    const site = await ctx.db
+      .query("accessSites")
+      .withIndex("by_siteId", (q) => q.eq("siteId", input.siteId))
+      .unique();
+    if (!site) {
+      throw new Error("Site has not reported in yet");
+    }
+
+    // The server-side kill switch beats everything, admins included. The
+    // refusal is recorded as a failed command rather than thrown, because a
+    // throw would roll back the audit entry. The page shows its message.
+    if (accessWritesState(input.siteId).disabled) {
+      const message = writesDisabledMessage(site.name);
+      const target =
+        input.targetKind === "scene"
+          ? site.scenes?.find((sc) => sc.id === input.targetId)
+          : input.targetKind === "area"
+            ? site.areas.find((a) => a.id === input.targetId)
+            : site.doors.find((d) => d.id === input.targetId);
+      const commandId = await ctx.db.insert("accessCommands", {
+        siteId: input.siteId,
+        targetKind: input.targetKind,
+        targetId: input.targetId,
+        targetName: target?.name ?? input.targetId,
+        action: input.action,
+        pulseMs: input.pulseMs,
+        status: "failed",
+        requestedBy: userId,
+        actorName,
+        createdAt: now,
+        expiresAt: now,
+        completedAt: now,
+        message,
+      });
+      await ctx.db.insert("accessAuditLog", {
+        commandId,
+        siteId: input.siteId,
+        targetKind: input.targetKind,
+        targetId: input.targetId,
+        action: input.action,
+        requestedBy: userId,
+        actorName,
+        status: "refused",
+        message,
+        createdAt: now,
+        completedAt: now,
+      });
+      return { commandId, expiresAt: now };
+    }
+
+    const controls = await siteControlsFor(ctx, input.siteId);
+    if (!controls?.controlsEnabled) {
+      throw new ConvexError(`Remote controls are turned off for ${site.name}`);
+    }
+    if (now - site.lastSeenAt > ACCESS_STALE_AFTER_MS) {
+      throw new Error(`${site.name} is offline. Controls are blocked until it reconnects.`);
+    }
+    if (!site.writesEnabled) {
+      throw new Error(`${site.name} bridge is currently in read-only mode`);
+    }
+
+    if (input.pulseMs !== undefined) {
+      if (!Number.isInteger(input.pulseMs) || input.pulseMs < 100 || input.pulseMs > 5000) {
+        throw new Error("pulseMs must be an integer between 100 and 5000");
+      }
+    }
+
+    let targetName = input.targetId;
+
+    if (input.targetKind === "scene") {
+      if (input.action !== "run_scene") {
+        throw new Error(`Action "${input.action}" is not valid for a scene`);
+      }
+      const scene = site.scenes?.find((sc) => sc.id === input.targetId);
+      if (!scene) throw new Error("Shortcut not found on this site");
+      const blocked = sceneBlockedReason(site, controls, scene);
+      if (blocked) throw new ConvexError(blocked);
+      targetName = scene.name;
+    } else if (input.action === "run_scene") {
+      throw new Error(`Action "run_scene" is only valid for a scene`);
+    } else if (input.targetKind === "area") {
+      if (input.action !== "arm" && input.action !== "arm_stay" && input.action !== "disarm") {
+        throw new Error(`Action "${input.action}" is not valid for an area`);
+      }
+      const area = site.areas.find((a) => a.id === input.targetId);
+      if (!area) throw new Error("Area not found on this site");
+      if (!effectiveCanControl(area.canControl, controls.areaControls, area.id)) {
+        throw new Error(`${area.name} is view-only`);
+      }
+      targetName = area.name;
+    } else if (input.targetKind === "door") {
+      if (input.action !== "pulse" && input.action !== "unlock" && input.action !== "lock") {
+        throw new Error(`Action "${input.action}" is not valid for a door`);
+      }
+      const door = site.doors.find((d) => d.id === input.targetId && d.kind === "door");
+      if (!door) throw new Error("Door not found on this site");
+      if (!effectiveCanControl(door.canControl, controls.doorControls, door.id)) {
+        throw new Error(`${door.name} is view-only`);
+      }
+      if ((input.action === "unlock" || input.action === "lock") && !door.supportsHold) {
+        throw new Error(`${door.name} does not support hold unlock/lock`);
+      }
+      targetName = door.name;
+    } else {
+      if (
+        input.action !== "open_roller" &&
+        input.action !== "disarm_and_open_roller" &&
+        input.action !== "close_roller"
+      ) {
+        throw new Error(`Action "${input.action}" is not valid for a roller door`);
+      }
+      const roller = site.doors.find((d) => d.id === input.targetId && d.kind === "roller");
+      if (!roller) throw new Error("Roller door not found on this site");
+      if (!effectiveCanControl(roller.canControl, controls.doorControls, roller.id)) {
+        throw new Error(`${roller.name} is view-only`);
+      }
+      if (input.action === "close_roller") {
+        if (roller.supportsClose !== true) {
+          throw new Error(`${roller.name} can't be closed from BRAVO`);
+        }
+        if (roller.status === "secured") {
+          throw new Error(`${roller.name} is already closed`);
+        }
+      } else if (roller.status === "open" || roller.status === "heldOpen") {
+        throw new Error(`${roller.name} is already open`);
+      }
+      const anyArmed = site.areas.some((a) => a.status === "armed");
+      if (input.action === "open_roller" && anyArmed) {
+        throw new Error(
+          `${site.name} alarm is armed. Use Disarm and Open or disarm the area first.`,
+        );
+      }
+      targetName = roller.name;
+    }
+
+    // In-flight guard: nothing new for a target while a command for it is
+    // pending or executing. A scene counts as every target it touches.
+    const busy = await inFlightCommandFor(ctx, site, input.targetKind, input.targetId, now);
+    if (busy) {
+      throw new Error(`A command for ${targetName} is already in progress`);
+    }
+
+    const expiresAt = now + ACCESS_COMMAND_TTL_MS;
+    const commandId = await ctx.db.insert("accessCommands", {
+      siteId: input.siteId,
+      targetKind: input.targetKind,
+      targetId: input.targetId,
+      targetName,
+      action: input.action,
+      pulseMs: input.pulseMs,
+      status: "pending",
+      requestedBy: userId,
+      actorName,
+      via,
+      createdAt: now,
+      expiresAt,
+    });
+
+    await ctx.db.insert("accessAuditLog", {
+      commandId,
+      siteId: input.siteId,
+      targetKind: input.targetKind,
+      targetId: input.targetId,
+      action: input.action,
+      requestedBy: userId,
+      actorName,
+      via,
+      status: "queued",
+      createdAt: now,
+    });
+
+    return { commandId, expiresAt };
+}
 
 export const requestCommand = mutation({
   args: {
@@ -465,174 +809,7 @@ export const requestCommand = mutation({
   }),
   handler: async (ctx, args) => {
     const { userId, actorName } = await requireAccessControlMember(ctx);
-    const now = Date.now();
-
-    const site = await ctx.db
-      .query("accessSites")
-      .withIndex("by_siteId", (q) => q.eq("siteId", args.siteId))
-      .unique();
-    if (!site) {
-      throw new Error("Site has not reported in yet");
-    }
-
-    // The server-side kill switch beats everything, admins included. The
-    // refusal is recorded as a failed command rather than thrown, because a
-    // throw would roll back the audit entry. The page shows its message.
-    if (accessWritesState(args.siteId).disabled) {
-      const message = writesDisabledMessage(site.name);
-      const target =
-        args.targetKind === "area"
-          ? site.areas.find((a) => a.id === args.targetId)
-          : site.doors.find((d) => d.id === args.targetId);
-      const commandId = await ctx.db.insert("accessCommands", {
-        siteId: args.siteId,
-        targetKind: args.targetKind,
-        targetId: args.targetId,
-        targetName: target?.name ?? args.targetId,
-        action: args.action,
-        pulseMs: args.pulseMs,
-        status: "failed",
-        requestedBy: userId,
-        actorName,
-        createdAt: now,
-        expiresAt: now,
-        completedAt: now,
-        message,
-      });
-      await ctx.db.insert("accessAuditLog", {
-        commandId,
-        siteId: args.siteId,
-        targetKind: args.targetKind,
-        targetId: args.targetId,
-        action: args.action,
-        requestedBy: userId,
-        actorName,
-        status: "refused",
-        message,
-        createdAt: now,
-        completedAt: now,
-      });
-      return { commandId, expiresAt: now };
-    }
-
-    const controls = await siteControlsFor(ctx, args.siteId);
-    if (!controls?.controlsEnabled) {
-      throw new ConvexError(`Remote controls are turned off for ${site.name}`);
-    }
-    if (now - site.lastSeenAt > ACCESS_STALE_AFTER_MS) {
-      throw new Error(`${site.name} is offline. Controls are blocked until it reconnects.`);
-    }
-    if (!site.writesEnabled) {
-      throw new Error(`${site.name} bridge is currently in read-only mode`);
-    }
-
-    if (args.pulseMs !== undefined) {
-      if (!Number.isInteger(args.pulseMs) || args.pulseMs < 100 || args.pulseMs > 5000) {
-        throw new Error("pulseMs must be an integer between 100 and 5000");
-      }
-    }
-
-    let targetName = args.targetId;
-
-    if (args.targetKind === "area") {
-      if (args.action !== "arm" && args.action !== "arm_stay" && args.action !== "disarm") {
-        throw new Error(`Action "${args.action}" is not valid for an area`);
-      }
-      const area = site.areas.find((a) => a.id === args.targetId);
-      if (!area) throw new Error("Area not found on this site");
-      if (!effectiveCanControl(area.canControl, controls.areaControls, area.id)) {
-        throw new Error(`${area.name} is view-only`);
-      }
-      targetName = area.name;
-    } else if (args.targetKind === "door") {
-      if (args.action !== "pulse" && args.action !== "unlock" && args.action !== "lock") {
-        throw new Error(`Action "${args.action}" is not valid for a door`);
-      }
-      const door = site.doors.find((d) => d.id === args.targetId && d.kind === "door");
-      if (!door) throw new Error("Door not found on this site");
-      if (!effectiveCanControl(door.canControl, controls.doorControls, door.id)) {
-        throw new Error(`${door.name} is view-only`);
-      }
-      if ((args.action === "unlock" || args.action === "lock") && !door.supportsHold) {
-        throw new Error(`${door.name} does not support hold unlock/lock`);
-      }
-      targetName = door.name;
-    } else {
-      if (
-        args.action !== "open_roller" &&
-        args.action !== "disarm_and_open_roller" &&
-        args.action !== "close_roller"
-      ) {
-        throw new Error(`Action "${args.action}" is not valid for a roller door`);
-      }
-      const roller = site.doors.find((d) => d.id === args.targetId && d.kind === "roller");
-      if (!roller) throw new Error("Roller door not found on this site");
-      if (!effectiveCanControl(roller.canControl, controls.doorControls, roller.id)) {
-        throw new Error(`${roller.name} is view-only`);
-      }
-      if (args.action === "close_roller") {
-        if (roller.supportsClose !== true) {
-          throw new Error(`${roller.name} can't be closed from BRAVO`);
-        }
-        if (roller.status === "secured") {
-          throw new Error(`${roller.name} is already closed`);
-        }
-      } else if (roller.status === "open" || roller.status === "heldOpen") {
-        throw new Error(`${roller.name} is already open`);
-      }
-      const anyArmed = site.areas.some((a) => a.status === "armed");
-      if (args.action === "open_roller" && anyArmed) {
-        throw new Error(
-          `${site.name} alarm is armed. Use Disarm and Open or disarm the area first.`,
-        );
-      }
-      targetName = roller.name;
-    }
-
-    // Cooldown / duplicate in-flight guard.
-    const recentForSite = await ctx.db
-      .query("accessCommands")
-      .withIndex("by_createdAt", (q) => q.gte("createdAt", now - ACCESS_COOLDOWN_MS))
-      .order("desc")
-      .take(20);
-    const duplicate = recentForSite.find(
-      (c) =>
-        c.siteId === args.siteId &&
-        c.targetId === args.targetId &&
-        (c.status === "pending" || c.status === "executing"),
-    );
-    if (duplicate) {
-      throw new Error(`A command for ${targetName} is already in progress`);
-    }
-
-    const expiresAt = now + ACCESS_COMMAND_TTL_MS;
-    const commandId = await ctx.db.insert("accessCommands", {
-      siteId: args.siteId,
-      targetKind: args.targetKind,
-      targetId: args.targetId,
-      targetName,
-      action: args.action,
-      pulseMs: args.pulseMs,
-      status: "pending",
-      requestedBy: userId,
-      actorName,
-      createdAt: now,
-      expiresAt,
-    });
-
-    await ctx.db.insert("accessAuditLog", {
-      commandId,
-      siteId: args.siteId,
-      targetKind: args.targetKind,
-      targetId: args.targetId,
-      action: args.action,
-      requestedBy: userId,
-      actorName,
-      status: "queued",
-      createdAt: now,
-    });
-
-    return { commandId, expiresAt };
+    return await queueAccessCommand(ctx, { ...args, userId, actorName, via: "app" });
   },
 });
 
@@ -783,6 +960,72 @@ export const setTargetControl = mutation({
   },
 });
 
+/**
+ * Switch one bridge-defined scene on or off in BRAVO. Scenes are off until a
+ * manager turns them on here; turning one off fails anything still queued.
+ */
+export const setSceneControl = mutation({
+  args: {
+    siteId: v.string(),
+    sceneId: v.string(),
+    enabled: v.boolean(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { siteId, sceneId, enabled }) => {
+    const manager = await requireAccessControlManager(ctx, "configure remote controls");
+    const site = await ctx.db
+      .query("accessSites")
+      .withIndex("by_siteId", (q) => q.eq("siteId", siteId))
+      .unique();
+    if (!site) throw new ConvexError("Site has not reported in yet");
+    const scene = site.scenes?.find((sc) => sc.id === sceneId);
+    if (!scene) throw new ConvexError("Shortcut not found on this site");
+
+    const existing = await siteControlsFor(ctx, siteId);
+    const sceneControls = { ...(existing?.sceneControls ?? {}) };
+    if ((sceneControls[sceneId] === true) === enabled) return null;
+    if (enabled) sceneControls[sceneId] = true;
+    else delete sceneControls[sceneId];
+
+    const now = Date.now();
+    const changedByName = actorNameFor(manager);
+    if (existing) {
+      await ctx.db.patch("accessSiteControls", existing._id, {
+        sceneControls,
+        changedBy: manager._id,
+        changedByName,
+        changedAt: now,
+      });
+    } else {
+      await ctx.db.insert("accessSiteControls", {
+        siteId,
+        controlsEnabled: false,
+        sceneControls,
+        changedBy: manager._id,
+        changedByName,
+        changedAt: now,
+      });
+    }
+
+    if (!enabled) {
+      await failPendingCommands(ctx, siteId, TARGET_OFF_MESSAGE, now, {
+        targetKind: "scene",
+        targetId: sceneId,
+      });
+    }
+
+    await ctx.db.insert("accessEvents", {
+      siteId,
+      externalId: `bravo:scene:${sceneId}:${now}`,
+      at: now,
+      text: enabled ? `${scene.name} shortcut turned on` : `${scene.name} shortcut turned off`,
+      who: changedByName,
+      source: "bravo",
+    });
+    return null;
+  },
+});
+
 /** Clear every per-area and per-door override for one site back to bridge defaults. */
 export const resetSiteTargetControls = mutation({
   args: {
@@ -905,6 +1148,7 @@ export const claimNextCommand = internalMutation({
           action: cmd.action,
           requestedBy: cmd.requestedBy,
           actorName: cmd.actorName,
+          via: cmd.via,
           status: "failed",
           message,
           createdAt: cmd.createdAt,
@@ -955,6 +1199,10 @@ export const claimNextCommand = internalMutation({
       // Also refuse if this specific area/door was turned off in BRAVO after queuing.
       const targetAllowed = (() => {
         if (!site) return true;
+        if (cmd.targetKind === "scene") {
+          const scene = site.scenes?.find((sc) => sc.id === cmd.targetId);
+          return scene ? sceneBlockedReason(site, siteControls, scene) === null : false;
+        }
         if (cmd.targetKind === "area") {
           const area = site.areas.find((a) => a.id === cmd.targetId);
           return area ? effectiveCanControl(area.canControl, siteControls.areaControls, area.id) : false;
@@ -977,6 +1225,7 @@ export const claimNextCommand = internalMutation({
           action: cmd.action,
           requestedBy: cmd.requestedBy,
           actorName: cmd.actorName,
+          via: cmd.via,
           status: "failed",
           message: TARGET_OFF_MESSAGE,
           createdAt: cmd.createdAt,
@@ -1000,7 +1249,8 @@ export const claimNextCommand = internalMutation({
           targetId: cmd.targetId,
           action: cmd.action,
           pulseMs: cmd.pulseMs,
-          actorName: cmd.actorName,
+          // The bridge logs this as X-Actor, so shortcut taps stand out in Loki.
+          actorName: cmd.via === "shortcut" ? `${cmd.actorName} (shortcut)` : cmd.actorName,
           createdAt: cmd.createdAt,
           expiresAt: cmd.expiresAt,
         },
@@ -1008,6 +1258,23 @@ export const claimNextCommand = internalMutation({
     }
 
     return { serverTime: now, writesDisabled: false, command: null };
+  },
+});
+
+/**
+ * Expire one command that is still pending past its TTL. Claims normally do
+ * this, but a bridge that has gone quiet never claims, and the shortcut must
+ * not answer "in progress" for a dead command.
+ */
+export const expireIfStale = internalMutation({
+  args: { commandId: v.id("accessCommands") },
+  returns: v.boolean(),
+  handler: async (ctx, { commandId }) => {
+    const cmd = await ctx.db.get("accessCommands", commandId);
+    const now = Date.now();
+    if (!cmd || cmd.status !== "pending" || now <= cmd.expiresAt) return false;
+    await expireCommand(ctx, cmd, now);
+    return true;
   },
 });
 
@@ -1052,19 +1319,26 @@ export const completeCommand = internalMutation({
       action: cmd.action,
       requestedBy: cmd.requestedBy,
       actorName: cmd.actorName,
+      via: cmd.via,
       status: args.status,
       message: args.message,
       createdAt: cmd.createdAt,
       completedAt: now,
     });
 
-    if (args.status === "succeeded") {
+    // A failed scene may have run some steps (e.g. disarmed but the gate
+    // didn't open), so it goes in the activity feed too.
+    if (args.status === "succeeded" || cmd.targetKind === "scene") {
+      const text =
+        args.status === "succeeded"
+          ? actionLabel(cmd.action, cmd.targetName)
+          : `${cmd.targetName} did not finish${args.message ? `: ${args.message}` : ""}`;
       await ctx.db.insert("accessEvents", {
         siteId: cmd.siteId,
         externalId: `bravo:${cmd._id}`,
         at: now,
-        text: actionLabel(cmd.action, cmd.targetName),
-        who: cmd.actorName,
+        text: text.slice(0, 200),
+        who: cmd.via === "shortcut" ? `${cmd.actorName} (shortcut)` : cmd.actorName,
         source: "bravo",
       });
     }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "convex/react";
-import { Settings, Siren, WifiOff } from "lucide-react";
+import { Settings, Siren, Smartphone, WifiOff } from "lucide-react";
 import { api } from "../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { attentionItems, isStale, siteSummary } from "./model";
 import { useAccessCommands } from "./useAccessCommands";
 import { ControlsSettings } from "./components/ControlsSettings";
+import { PhoneShortcuts } from "./components/PhoneShortcuts";
 import { StationView } from "./components/StationView";
 
 const SITE_KEY = "bravo:accessControl:site";
@@ -33,6 +34,7 @@ export function AccessControlPage() {
   const [now, setNow] = useState(() => Date.now());
   const [chosenSite, setChosenSite] = useState(readSavedSite);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 5_000);
@@ -69,16 +71,29 @@ export function AccessControlPage() {
     <div className="mx-auto max-w-5xl space-y-4 pb-8" data-component="AccessControlPage">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-2xl font-bold tracking-tight text-foreground">Access Control</h1>
-        {dashboard.canManageControls && sites.length > 0 && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-11 shrink-0"
-            aria-label="Remote control settings"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Settings className="size-5" />
-          </Button>
+        {sites.length > 0 && (
+          <div className="flex shrink-0 items-center">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11"
+              aria-label="Phone shortcuts"
+              onClick={() => setShortcutsOpen(true)}
+            >
+              <Smartphone className="size-5" />
+            </Button>
+            {dashboard.canManageControls && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-11"
+                aria-label="Remote control settings"
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings className="size-5" />
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
@@ -148,6 +163,8 @@ export function AccessControlPage() {
           </div>
         </>
       )}
+
+      <PhoneShortcuts open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} sites={sites} />
 
       {dashboard.canManageControls && (
         <ControlsSettings

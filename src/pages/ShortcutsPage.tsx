@@ -5,6 +5,7 @@ import { Copy, RefreshCw, Trash2, ArrowLeft, Zap, Play, Eye, EyeOff } from "luci
 import { Link } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
 import { Spinner } from "@/components/ui/spinner";
+import { convexHttpBaseUrl } from "@/lib/convexHttpUrl";
 
 // Helper to build properly URL-encoded webhook URLs
 function buildWebhookUrl(
@@ -81,16 +82,7 @@ export default function ShortcutsPage() {
         toast.success(message);
     };
 
-    // Build the webhook base URL
-    const convexUrl = import.meta.env.VITE_CONVEX_URL || "";
-    let httpBaseUrl: string;
-    if (convexUrl.includes(".cloud")) {
-        httpBaseUrl = convexUrl.replace(".cloud", ".site");
-    } else if (convexUrl) {
-        httpBaseUrl = convexUrl.replace(/\/$/, "") + "/http";
-    } else {
-        httpBaseUrl = window.location.origin;
-    }
+    const httpBaseUrl = convexHttpBaseUrl();
 
     const endpointUrl = `${httpBaseUrl}/api/shortcuts/availability`;
 

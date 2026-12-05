@@ -13,6 +13,7 @@ import { accountTypeValidator, isMemberAccount } from "./lib/accountType";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { deletePlannedShiftsForUser } from "./plannedShifts";
+import { deleteAccessShortcutTokens } from "./accessShortcuts";
 import { isValidLieutenantNumber } from "./lib/ranks";
 
 /**
@@ -535,6 +536,7 @@ export const setUserDisabled = mutation({
 
       // Sign them out everywhere, and stop their phone getting brigade pushes.
       await revokeSessions(ctx, args.userId);
+      await deleteAccessShortcutTokens(ctx, args.userId);
       const subscriptions = await ctx.db
         .query("pushSubscriptions")
         .withIndex("by_user", (q) => q.eq("userId", args.userId))
@@ -593,6 +595,7 @@ export const deleteUser = mutation({
     }
 
     await revokeSessions(ctx, userId);
+    await deleteAccessShortcutTokens(ctx, userId);
 
     const subscriptions = await ctx.db
       .query("pushSubscriptions")
